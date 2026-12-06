@@ -4,6 +4,7 @@ add_library(fdv_rig_control STATIC
     SerialPortInRigController.cpp
     SerialPortOutRigController.cpp
     tci/TciRigController.cpp
+    tci/TciSession.cpp
     tci/TciWebSocket.cpp
 )
 
@@ -13,6 +14,14 @@ target_include_directories(fdv_rig_control PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/.
 # src/3rdparty is the one to use (as freedv-backend itself does), so it has to
 # come before fdv_util's include folder, which has another.
 target_include_directories(fdv_rig_control BEFORE PRIVATE ${freedv_backend_SOURCE_DIR}/src/3rdparty)
+
+# On Windows, websocketpp pulls in <windows.h> (and with it WinCrypt) before
+# TcpConnectionHandler.h includes LibreSSL, whose headers then undefine
+# WinCrypt's clashing names with a #warning that -Werror turns into an error.
+# Nothing here uses WinCrypt, so that's as wanted.
+if(WIN32)
+    target_compile_definitions(fdv_rig_control PRIVATE LIBRESSL_DISABLE_OVERRIDE_WINCRYPT_DEFINES_WARNING)
+endif(WIN32)
 
 if(HAMLIB_ADD_DEPENDENCY)
 add_dependencies(fdv_rig_control hamlib)

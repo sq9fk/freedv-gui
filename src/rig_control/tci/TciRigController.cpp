@@ -26,25 +26,12 @@
 #include <cerrno>
 #include <cstdlib>
 #include <future>
-#include <sstream>
 
 #include "TciRigController.h"
-#include "TciWebSocket.h"
 #include "logging/ulog.h"
-
-// How long the server has to complete the WebSocket handshake once the TCP
-// connection's made.
-#define TCI_CONNECT_TIMEOUT_MS (5000)
-
-// How long to wait for READY (sent once the server has told us its state)
-// after the handshake. Servers that don't send it are taken to be ready then.
-#define TCI_READY_TIMEOUT_MS (2000)
 
 // How long the server has to confirm a PTT change.
 #define TCI_PTT_ACK_TIMEOUT_MS (1000)
-
-// Received text without a ';' in it is dropped beyond this.
-#define TCI_MAX_PENDING_TEXT (64 * 1024)
 
 namespace
 {
@@ -53,17 +40,6 @@ std::string ToLower_(std::string str)
 {
     std::transform(str.begin(), str.end(), str.begin(), [](unsigned char c) { return (char)std::tolower(c); });
     return str;
-}
-
-std::string Trim_(std::string const& str)
-{
-    auto begin = str.find_first_not_of(" \t\r\n");
-    if (begin == std::string::npos)
-    {
-        return "";
-    }
-    auto end = str.find_last_not_of(" \t\r\n");
-    return str.substr(begin, end - begin + 1);
 }
 
 // A whole decimal number that fits in 64 bits.
@@ -93,8 +69,7 @@ TciRigController::TciRigController(std::string host, int port, int trx, bool res
     , restoreOnDisconnect_(restoreOnDisconnect)
     , freqOnly_(freqOnly)
     , state_(State::Disconnected)
-    , session_(0)
-    , wsOpen_(false)
+    , epoch_(0)
     , origFreq_(0)
     , currFreq_(0)
     , currMode_(UNKNOWN)
@@ -105,16 +80,10 @@ TciRigController::TciRigController(std::string host, int port, int trx, bool res
     , pttAckPending_(false)
     , rigResponseTime_(0)
     , destroying_(false)
-    , connectTimer_(TCI_CONNECT_TIMEOUT_MS, [this](ThreadedTimer&) {
-        auto session = session_.load();
-        enqueue_([this, session]() {
-            if (session == session_.load()) onConnectTimeout_();
-        });
-    }, false)
     , pttAckTimer_(TCI_PTT_ACK_TIMEOUT_MS, [this](ThreadedTimer&) {
-        auto session = session_.load();
-        enqueue_([this, session]() {
-            if (session == session_.load()) onPttAckTimeout_();
+        auto epoch = epoch_.load();
+        enqueue_([this, epoch]() {
+            if (epoch == epoch_.load()) onPttAckTimeout_();
         });
     }, false)
 {
@@ -134,9 +103,8 @@ TciRigController::~TciRigController()
     });
     fut.wait();
 
-    // Timer callbacks queue work on this object, so they're stopped before
-    // the queue is drained for the last time.
-    connectTimer_.stop();
+    // The timer's callback queues work on this object, so it's stopped
+    // before the queue is drained for the last time.
     pttAckTimer_.stop();
 
     waitForAllTasksComplete_();
@@ -181,44 +149,6 @@ void TciRigController::requestCurrentFrequencyMode()
 int TciRigController::getRigResponseTimeMicroseconds()
 {
     return rigResponseTime_.load();
-}
-
-std::vector<TciRigController::Command> TciRigController::ParseCommands(std::string& buffer)
-{
-    std::vector<Command> result;
-
-    size_t start = 0;
-    size_t end = 0;
-    while ((end = buffer.find(';', start)) != std::string::npos)
-    {
-        std::string text = Trim_(buffer.substr(start, end - start));
-        start = end + 1;
-        if (text.empty())
-        {
-            continue;
-        }
-
-        Command cmd;
-        auto colon = text.find(':');
-        cmd.name = ToLower_(Trim_(text.substr(0, colon)));
-        if (colon != std::string::npos)
-        {
-            std::stringstream args(text.substr(colon + 1));
-            std::string arg;
-            while (std::getline(args, arg, ','))
-            {
-                cmd.args.push_back(Trim_(arg));
-            }
-        }
-
-        if (!cmd.name.empty())
-        {
-            result.push_back(std::move(cmd));
-        }
-    }
-
-    buffer.erase(0, start);
-    return result;
 }
 
 IRigFrequencyController::Mode TciRigController::ModeFromTciName(std::string const& name)
@@ -282,10 +212,8 @@ void TciRigController::connectImpl_()
     }
 
     state_ = State::Connecting;
-    auto session = ++session_;
+    epoch_++;
 
-    wsOpen_ = false;
-    rxBuffer_.clear();
     modulations_.clear();
     origFreq_ = 0;
     origMode_.clear();
@@ -296,37 +224,9 @@ void TciRigController::connectImpl_()
     pttReported_ = false;
     pttAckPending_ = false;
 
-    // The socket's events are handed over to this object's thread. Those of
-    // a connection that's since been dropped are ignored.
-    ws_ = std::make_unique<TciWebSocket>(
-        [this, session]() {
-            enqueue_([this, session]() {
-                if (session == session_.load()) onWsOpen_();
-            });
-        },
-        [this, session]() {
-            enqueue_([this, session]() {
-                if (session == session_.load()) onWsClose_();
-            });
-        },
-        [this, session](std::string const& text) {
-            enqueue_([this, session, text]() {
-                if (session == session_.load()) onWsText_(text);
-            });
-        });
-
     log_info("TCI: connecting to %s port %d (transceiver %d)", host_.c_str(), port_, trx_);
-    if (!ws_->open(host_, port_))
-    {
-        std::stringstream ss;
-        ss << "Could not connect to the TCI server at " << host_ << " port " << port_
-           << ". Make sure the radio's software is running and its TCI server is enabled.";
-        failConnect_(ss.str());
-        return;
-    }
-
-    connectTimer_.setTimeout(TCI_CONNECT_TIMEOUT_MS);
-    connectTimer_.start();
+    session_ = TciSession::Get(host_, port_);
+    session_->attach(this);
 }
 
 void TciRigController::disconnectImpl_()
@@ -337,7 +237,6 @@ void TciRigController::disconnectImpl_()
         return;
     }
 
-    connectTimer_.stop();
     pttAckTimer_.stop();
 
     if (state == State::Connected)
@@ -359,11 +258,10 @@ void TciRigController::disconnectImpl_()
                 send_("modulation:" + std::to_string(trx_) + "," + origMode_ + ";");
             }
         }
-
-        // Waits until the above has been sent.
-        ws_->close().wait();
     }
 
+    // If nothing else is using the server, the connection's closed once the
+    // above has been sent.
     dropConnection_();
 
     // Only requests made from here on should be pushed on the next connect.
@@ -443,72 +341,42 @@ void TciRigController::requestCurrentFrequencyModeImpl_()
     }
 }
 
-void TciRigController::onWsOpen_()
+void TciRigController::onTciReady()
 {
-    if (state_.load() != State::Connecting)
-    {
-        return;
-    }
-
-    log_info("TCI: WebSocket open, waiting for the server's state");
-    wsOpen_ = true;
-    connectTimer_.stop();
-    connectTimer_.setTimeout(TCI_READY_TIMEOUT_MS);
-    connectTimer_.start();
+    auto epoch = epoch_.load();
+    enqueue_([this, epoch]() {
+        if (epoch == epoch_.load() && state_.load() == State::Connecting) onReady_();
+    });
 }
 
-void TciRigController::onWsClose_()
+void TciRigController::onTciCommand(Command const& cmd)
+{
+    auto epoch = epoch_.load();
+    enqueue_([this, epoch, cmd]() {
+        if (epoch == epoch_.load()) handleCommand_(cmd);
+    });
+}
+
+void TciRigController::onTciClosed(std::string const& error)
+{
+    auto epoch = epoch_.load();
+    enqueue_([this, epoch, error]() {
+        if (epoch == epoch_.load()) onSessionClosed_(error);
+    });
+}
+
+void TciRigController::onSessionClosed_(std::string const& error)
 {
     auto state = state_.load();
     if (state == State::Connecting)
     {
-        std::stringstream ss;
-        ss << "The TCI server at " << host_ << " port " << port_
-           << " closed the connection. Make sure the host and port are those of a TCI server.";
-        failConnect_(ss.str());
+        failConnect_(error);
     }
     else if (state == State::Connected)
     {
-        log_warn("TCI: connection lost");
         dropConnection_();
-        onRigError(this, "The connection to the TCI server was lost.");
+        onRigError(this, error);
         onRigDisconnected(this);
-    }
-}
-
-void TciRigController::onWsText_(std::string const& text)
-{
-    rxBuffer_ += text;
-    for (auto& cmd : ParseCommands(rxBuffer_))
-    {
-        handleCommand_(cmd);
-    }
-
-    if (rxBuffer_.size() > TCI_MAX_PENDING_TEXT)
-    {
-        log_warn("TCI: dropping %d bytes received without a ';'", (int)rxBuffer_.size());
-        rxBuffer_.clear();
-    }
-}
-
-void TciRigController::onConnectTimeout_()
-{
-    if (state_.load() != State::Connecting)
-    {
-        return;
-    }
-
-    if (wsOpen_)
-    {
-        log_warn("TCI: no READY from the server, carrying on without it");
-        onReady_();
-    }
-    else
-    {
-        std::stringstream ss;
-        ss << "The TCI server at " << host_ << " port " << port_
-           << " did not answer. Make sure the host and port are those of a TCI server.";
-        failConnect_(ss.str());
     }
 }
 
@@ -537,24 +405,7 @@ bool TciRigController::isOurTrx_(Command const& cmd)
 
 void TciRigController::handleCommand_(Command const& cmd)
 {
-    if (cmd.name == "ready")
-    {
-        if (state_.load() == State::Connecting)
-        {
-            onReady_();
-        }
-    }
-    else if (cmd.name == "protocol" || cmd.name == "device")
-    {
-        std::string args;
-        for (auto& arg : cmd.args)
-        {
-            if (!args.empty()) args += ',';
-            args += arg;
-        }
-        log_info("TCI: %s %s", cmd.name.c_str(), args.c_str());
-    }
-    else if (cmd.name == "modulations_list")
+    if (cmd.name == "modulations_list")
     {
         modulations_.clear();
         for (auto& arg : cmd.args)
@@ -667,9 +518,8 @@ void TciRigController::notePttAnswered_()
 
 void TciRigController::onReady_()
 {
-    connectTimer_.stop();
     state_ = State::Connected;
-    log_info("TCI: connected (frequency %llu Hz, mode %s)", (unsigned long long)currFreq_, currModeName_.c_str());
+    log_info("TCI: transceiver %d ready (frequency %llu Hz, mode %s)", trx_, (unsigned long long)currFreq_, currModeName_.c_str());
 
     onRigConnected(this);
 
@@ -702,14 +552,17 @@ void TciRigController::failConnect_(std::string const& error)
 
 void TciRigController::dropConnection_()
 {
-    connectTimer_.stop();
     pttAckTimer_.stop();
 
-    // Anything still to come from this connection is ignored.
-    session_++;
-    ws_.reset();
+    // Nothing more comes from the session once detached, and anything
+    // already queued from it is ignored.
+    if (session_)
+    {
+        session_->detach(this).wait();
+        session_.reset();
+    }
+    epoch_++;
 
-    wsOpen_ = false;
     pttAckPending_ = false;
     state_ = State::Disconnected;
 }
@@ -724,9 +577,8 @@ void TciRigController::reportFreqMode_()
 
 void TciRigController::send_(std::string const& cmd)
 {
-    if (ws_)
+    if (session_)
     {
-        log_debug("TCI: sending %s", cmd.c_str());
-        ws_->sendText(cmd);
+        session_->sendText(cmd);
     }
 }

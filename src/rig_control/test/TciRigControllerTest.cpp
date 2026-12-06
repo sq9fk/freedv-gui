@@ -1,7 +1,8 @@
 //=========================================================================
 // Name:            TciRigControllerTest.cpp
-// Purpose:         Unit tests for TciRigController, against a fake TCI
-//                  server on the loopback interface.
+// Purpose:         Unit tests for TciRigController (and the TciSession
+//                  under it), against a fake TCI server on the loopback
+//                  interface.
 //
 // Authors:         SQ9FK
 // License:
@@ -464,7 +465,7 @@ struct Fixture
 bool parsesCommands()
 {
     std::string buffer = " VFO:0,0,14236000;\r\nready;;modulation: 0 , USB ;trx:0,tr";
-    auto cmds = TciRigController::ParseCommands(buffer);
+    auto cmds = TciSession::ParseCommands(buffer);
 
     bool ok = cmds.size() == 3 &&
         cmds[0].name == "vfo" && cmds[0].args == std::vector<std::string>({ "0", "0", "14236000" }) &&
@@ -478,7 +479,7 @@ bool parsesCommands()
     }
 
     buffer += "ue;";
-    cmds = TciRigController::ParseCommands(buffer);
+    cmds = TciSession::ParseCommands(buffer);
     return cmds.size() == 1 && cmds[0].name == "trx" &&
         cmds[0].args == std::vector<std::string>({ "0", "true" }) && buffer.empty();
 }
@@ -770,6 +771,75 @@ bool destroysCleanlyWhileConnecting()
     return true;
 }
 
+//-------------------------------------------------------------------------
+// Sharing a server
+//-------------------------------------------------------------------------
+
+bool sharesConnectionWithLaterClient()
+{
+    Fixture f;
+    if (!f.connect()) return false;
+
+    // The other transceiver's state changes before the second controller
+    // comes along. (Seen to have been taken in once the change after it's
+    // been passed on to the first.)
+    f.server.sendText("vfo:1,0,7190000;modulation:1,DIGL;vfo:0,0,14250000;");
+    if (!f.events.reportedFreqMode(14250000, IRigFrequencyController::USB)) return false;
+
+    // The second is told the server's state without it being sent again.
+    Events events1;
+    NeverReused<TciRigController> second("127.0.0.1", f.server.port(), 1);
+    events1.listenTo(*second);
+    second->connect();
+    if (!events1.connected() || !events1.reportedFreqMode(7190000, IRigFrequencyController::DIGL)) return false;
+
+    // Both use the one connection.
+    second->setFrequency(7150000);
+    if (!f.server.expectCommand("vfo:1,0,7150000;")) return false;
+    f.controller.setFrequency(14200000);
+    if (!f.server.expectCommand("vfo:0,0,14200000;")) return false;
+
+    // It stays up for as long as either needs it.
+    f.controller.disconnect();
+    if (!f.events.disconnected() || !f.server.sendsNothingFor(500)) return false;
+    second->setFrequency(7160000);
+    if (!f.server.expectCommand("vfo:1,0,7160000;")) return false;
+
+    second->disconnect();
+    return events1.disconnected() && f.server.clientCloses() && f.events.noErrors() && events1.noErrors();
+}
+
+bool sharesConnectionWhileConnecting()
+{
+    // Both ask before the server's answered: one connection is made.
+    Fixture f;
+    Events events1;
+    NeverReused<TciRigController> second("127.0.0.1", f.server.port(), 1);
+    events1.listenTo(*second);
+
+    f.controller.connect();
+    second->connect();
+    return f.server.acceptAndInit() &&
+        f.events.connected() && f.events.reportedFreqMode(14236000, IRigFrequencyController::USB) &&
+        events1.connected() && events1.reportedFreqMode(7177000, IRigFrequencyController::LSB);
+}
+
+bool reportsLostConnectionToAll()
+{
+    Fixture f;
+    if (!f.connect()) return false;
+
+    Events events1;
+    NeverReused<TciRigController> second("127.0.0.1", f.server.port(), 1);
+    events1.listenTo(*second);
+    second->connect();
+    if (!events1.connected()) return false;
+
+    f.server.closeClient();
+    return f.events.reportedError() && f.events.disconnected() &&
+        events1.reportedError() && events1.disconnected();
+}
+
 }
 
 int main()
@@ -798,5 +868,8 @@ int main()
     executeTestCase("reconnectsAfterDisconnecting", reconnectsAfterDisconnecting);
     executeTestCase("destroysCleanlyWhileConnected", destroysCleanlyWhileConnected);
     executeTestCase("destroysCleanlyWhileConnecting", destroysCleanlyWhileConnecting);
+    executeTestCase("sharesConnectionWithLaterClient", sharesConnectionWithLaterClient);
+    executeTestCase("sharesConnectionWhileConnecting", sharesConnectionWhileConnecting);
+    executeTestCase("reportsLostConnectionToAll", reportsLostConnectionToAll);
     return testResult();
 }

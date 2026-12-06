@@ -32,25 +32,20 @@
 
 #include "ThreadedObject.h"
 #include "ThreadedTimer.h"
+#include "TciSession.h"
 #include "../IRigFrequencyController.h"
 #include "../IRigPttController.h"
 
-class TciWebSocket;
-
 // Frequency, mode and PTT control of a radio through a TCI server: an SDR
 // program (ExpertSDR, Thetis, AetherSDR, ...) or a server for other radios.
-// Audio isn't exchanged over TCI here: it still goes through sound devices.
-class TciRigController : public ThreadedObject, public IRigFrequencyController, public IRigPttController
+// The connection to the server is a TciSession, shared with anything else
+// using it.
+class TciRigController : public ThreadedObject, public IRigFrequencyController, public IRigPttController, private TciSession::Client
 {
 public:
     static constexpr int DEFAULT_PORT = 40001;
 
-    // A command as sent over TCI: "name:arg1,arg2,...;".
-    struct Command
-    {
-        std::string name; // lower case
-        std::vector<std::string> args;
-    };
+    using Command = TciSession::Command;
 
     // trx is the transceiver to control (0 for the first one).
     TciRigController(std::string host, int port, int trx = 0, bool restoreFreqModeOnDisconnect = false, bool freqOnly = false);
@@ -65,10 +60,6 @@ public:
     virtual void requestCurrentFrequencyMode() override;
 
     virtual int getRigResponseTimeMicroseconds() override;
-
-    // Takes the complete commands off the front of what's been received,
-    // leaving any incomplete one in the buffer.
-    static std::vector<Command> ParseCommands(std::string& buffer);
 
     // The mode a TCI modulation name stands for (UNKNOWN if none).
     static Mode ModeFromTciName(std::string const& name);
@@ -95,10 +86,8 @@ private:
     // Everything below is only used on this object's thread, except where
     // noted.
     std::atomic<State> state_;
-    std::atomic<uint64_t> session_; // changes with every connection made and dropped
-    std::unique_ptr<TciWebSocket> ws_;
-    bool wsOpen_;
-    std::string rxBuffer_;
+    std::atomic<uint64_t> epoch_; // changes with every connection made and dropped
+    std::shared_ptr<TciSession> session_;
     std::vector<std::string> modulations_;
 
     uint64_t origFreq_;
@@ -118,7 +107,6 @@ private:
     std::atomic<int> rigResponseTime_;
     std::atomic<bool> destroying_;
 
-    ThreadedTimer connectTimer_;
     ThreadedTimer pttAckTimer_;
 
     void connectImpl_();
@@ -128,10 +116,12 @@ private:
     void setModeImpl_(IRigFrequencyController::Mode mode);
     void requestCurrentFrequencyModeImpl_();
 
-    void onWsOpen_();
-    void onWsClose_();
-    void onWsText_(std::string const& text);
-    void onConnectTimeout_();
+    // TciSession::Client; called on the session's thread.
+    virtual void onTciReady() override;
+    virtual void onTciCommand(Command const& cmd) override;
+    virtual void onTciClosed(std::string const& error) override;
+
+    void onSessionClosed_(std::string const& error);
     void onPttAckTimeout_();
 
     void handleCommand_(Command const& cmd);
