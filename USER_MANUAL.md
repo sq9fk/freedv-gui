@@ -1027,7 +1027,7 @@ LDPC | Low Density Parity Check Codes - a family of powerful FEC codes
     * Fix PTT input, Reporter queue and Time-Out Timer callbacks that outlive their objects (PR #1668)
     * Reporting: refuse a callsign that FreeDV Reporter won't accept, and when its server refuses the one FreeDV has, say so and show the other stations instead of an empty list. Received callsigns are only reported when the whole text is one. (PR #1670)
 2. Enhancements:
-    * Add rig control (PTT, frequency and mode) via TCI, the network interface provided by SDR software such as ExpertSDR and Thetis. (PR #TBD)
+    * Add rig control (PTT, frequency and mode) via TCI, the network interface provided by SDR software such as ExpertSDR and Thetis. (PR #1679)
 3. Documentation:
     * User manual: Update reference to Experimental Features section. (PR #1613)
     * User manual: Explain why the sound server can move FreeDV's audio on Linux, and the audio problems caused by several USB audio devices sharing a hub. (PR #1652)
