@@ -28,6 +28,7 @@
 #if defined(WIN32)
 #include "rig_control/omnirig/OmniRigController.h"
 #endif // defined(WIN32)
+#include "rig_control/tci/TciRigController.h"
 
 #include "codec2_fdmdv.h" // for FDMDV_FCENTRE
 
@@ -797,6 +798,49 @@ void MainFrame::OpenOmniRig()
     wxGetApp().rigFrequencyController->connect();
 }
 #endif // defined(WIN32)
+
+void MainFrame::OpenTciRig()
+{
+    auto& rigConfig = wxGetApp().appConfiguration.rigControlConfiguration;
+    auto tmp = std::make_shared<TciRigController>(
+        (const char*)rigConfig.tciHost->ToUTF8(),
+        (int)rigConfig.tciPort.get(),
+        (int)rigConfig.tciTrx.get(),
+        (rigConfig.hamlibEnableFreqModeChanges || rigConfig.hamlibEnableFreqChangesOnly),
+        rigConfig.hamlibEnableFreqChangesOnly);
+
+    // TCI also controls PTT, unless serial port PTT's been set up.
+    wxGetApp().rigFrequencyController = tmp;
+    if (!wxGetApp().rigPttController)
+    {
+        wxGetApp().rigPttController = tmp;
+        wxGetApp().rigPttController->onPttChange += [&](IRigPttController*, bool state) {
+            onRigPttChange_(state);
+        };
+    }
+
+    wxGetApp().rigFrequencyController->onRigError += [this](IRigController*, std::string const& err)
+    {
+        std::string fullErr = "Radio control via TCI: " + err;
+        CallAfter([&, fullErr]() {
+            wxMessageBox(fullErr, wxT("Error"), wxOK | wxICON_ERROR, this);
+        });
+    };
+
+    wxGetApp().rigFrequencyController->onRigConnected += [&](IRigController* ptr) {
+        onRadioConnected_(ptr);
+    };
+
+    wxGetApp().rigFrequencyController->onRigDisconnected += [&](IRigController* ptr) {
+        onRadioDisconnected_(ptr);
+    };
+
+    wxGetApp().rigFrequencyController->onFreqModeChange += [&](IRigFrequencyController* ptr, uint64_t freq, IRigFrequencyController::Mode mode) {
+        onFrequencyModeChange_(ptr, freq, mode);
+    };
+
+    wxGetApp().rigFrequencyController->connect();
+}
 
 //-------------------------------------------------------------------------
 // OnCloseFrame()

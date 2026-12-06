@@ -107,4 +107,17 @@ inline bool ReadSampleRate(wxString text, int& rate)
     return false;
 }
 
+// A TCP port number (1-65535), e.g. a TCI server's. False if it isn't one,
+// so that the setting stays as it was.
+inline bool ReadTcpPort(wxString const& text, unsigned int& port)
+{
+    long long number = 0;
+    if (ReadWholeNumber(text, number) && number >= 1 && number <= 65535)
+    {
+        port = (unsigned int)number;
+        return true;
+    }
+    return false;
+}
+
 #endif // NUMBER_ENTRY_H

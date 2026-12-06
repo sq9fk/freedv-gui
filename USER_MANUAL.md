@@ -168,12 +168,14 @@ Plugging your radio directly into the computer, with the other audio devices on 
 
 ### CAT/PTT Configuration
 
-The Tools->CAT and PTT Config dialog supports three different ways to control PTT on
+The Tools->CAT and PTT Config dialog supports several different ways to control PTT on
 your radio:
 
 + VOX: sends a tone to the left channel of the Transmit/To Radio sound card
 + Hamlib: support for many different radios via the Hamlib library and a serial port (or via TCP/IP for some devices, e.g. SDRs or FLrig/rigctld).
 + Serial Port: direct access to the serial port pins
++ OmniRig (Windows only): control via the OmniRig COM server
++ TCI: control via the TCI (Transceiver Control Interface) server built into SDR software such as ExpertSDR or Thetis (see "TCI" below)
 
 You may also optionally configure an additional serial port for PTT input.
 This can be useful for interfacing devices like foot switches to 
@@ -205,6 +207,28 @@ and your radio.
 
 If you are really stuck, download Hamlib and test your radio's PTT
 using the command line ```rigctl``` program.
+
+#### TCI
+
+TCI is a network protocol (running over a WebSocket) that SDR software such as
+ExpertSDR (SunSDR), Thetis (Apache Labs/Hermes Lite) and others, as well as
+servers for conventional radios, provide for control by other programs. To use it,
+enable the TCI server in your SDR software, then check "Enable CAT control via TCI"
+and enter:
+
++ Host: the name or IP address of the computer running the SDR software (`localhost`
+  if it's the same computer as FreeDV),
++ Port: the port the TCI server listens on (40001 by default in ExpertSDR), and
++ Transceiver: which of the server's transceivers (receivers) FreeDV controls; "1" is
+  the first.
+
+FreeDV then uses TCI to key the radio as well as to follow and change its frequency
+and mode (as Hamlib does; see "Enable frequency and mode changes" in Tools->Options).
+TCI can be combined with serial port PTT, in which case the serial port keys the radio
+and TCI only follows and changes its frequency and mode.
+
+Audio is not exchanged over TCI: the From Radio and To Radio sound devices are still
+needed, e.g. the virtual audio devices that come with your SDR software.
 
 #### Icom Radio Configuration 
 
@@ -1002,10 +1026,12 @@ LDPC | Low Density Parity Check Codes - a family of powerful FEC codes
     * Rig control: bounds-check the Hamlib model list, and make a second serial connect a no-op. (PR #1661)
     * Fix PTT input, Reporter queue and Time-Out Timer callbacks that outlive their objects (PR #1668)
     * Reporting: refuse a callsign that FreeDV Reporter won't accept, and when its server refuses the one FreeDV has, say so and show the other stations instead of an empty list. Received callsigns are only reported when the whole text is one. (PR #1670)
-2. Documentation:
+2. Enhancements:
+    * Add rig control (PTT, frequency and mode) via TCI, the network interface provided by SDR software such as ExpertSDR and Thetis. (PR #TBD)
+3. Documentation:
     * User manual: Update reference to Experimental Features section. (PR #1613)
     * User manual: Explain why the sound server can move FreeDV's audio on Linux, and the audio problems caused by several USB audio devices sharing a hub. (PR #1652)
-3. Build system:
+4. Build system:
     * Build the macOS DMG as ULFO. (PR #1639)
 
 ## V2.4.1 October 2026

@@ -3120,6 +3120,12 @@ void MainFrame::performFreeDVOn_()
                     OpenOmniRig();
                 }
     #endif // defined(WIN32)
+
+                if (wxGetApp().appConfiguration.rigControlConfiguration.useTci)
+                {
+                    // Like OmniRig, TCI can be enabled along with serial port PTT.
+                    OpenTciRig();
+                }
                 
                 // Set frequency/mode to the one pre-selected by the user before start.
                 if (wxGetApp().rigFrequencyController && 

@@ -46,6 +46,11 @@ RigControlConfiguration::RigControlConfiguration()
     , useOmniRig("/Rig/UseOmniRig", false)
     , omniRigRigId("/Rig/OmniRigRigId", 0)
 #endif // defined(WIN32)
+
+    , useTci("/Rig/UseTCI", false)
+    , tciHost("/Rig/TCIHost", "localhost")
+    , tciPort("/Rig/TCIPort", 40001)
+    , tciTrx("/Rig/TCITrx", 0)
                 
     , useSerialPTTInput("/Rig/UseSerialPTTInput", false)
     , serialPTTInputPort("/Rig/PttInPort", "")
@@ -62,6 +67,11 @@ RigControlConfiguration::RigControlConfiguration()
     hamlibIcomCIVAddress.setLimits(0, 0xFF);
     hamlibSerialRate.setLimits(0, 4000000);
     totTimerSecs.setLimits(0, 86400);
+
+    // A TCP port, and one of the (at most a few) transceivers a TCI server
+    // has.
+    tciPort.setLimits(1, 65535);
+    tciTrx.setLimits(0, 7);
 }
 
 void RigControlConfiguration::load(wxConfigBase* config)
@@ -96,6 +106,11 @@ void RigControlConfiguration::load(wxConfigBase* config)
     load_(config, useOmniRig);
     load_(config, omniRigRigId);
 #endif // defined(WIN32)
+
+    load_(config, useTci);
+    load_(config, tciHost);
+    load_(config, tciPort);
+    load_(config, tciTrx);
     
     load_(config, useSerialPTTInput);
     load_(config, serialPTTInputPort);
@@ -133,6 +148,11 @@ void RigControlConfiguration::save(wxConfigBase* config)
     save_(config, useOmniRig);
     save_(config, omniRigRigId);
 #endif // defined(WIN32)
+
+    save_(config, useTci);
+    save_(config, tciHost);
+    save_(config, tciPort);
+    save_(config, tciTrx);
         
     save_(config, useSerialPTTInput);
     save_(config, serialPTTInputPort);

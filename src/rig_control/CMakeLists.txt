@@ -3,9 +3,16 @@ add_library(fdv_rig_control STATIC
     SerialPortRigController.cpp
     SerialPortInRigController.cpp
     SerialPortOutRigController.cpp
+    tci/TciRigController.cpp
+    tci/TciWebSocket.cpp
 )
 
 target_include_directories(fdv_rig_control PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/.. ${CMAKE_CURRENT_BINARY_DIR}/..)
+
+# websocketpp (header only, for TCI) comes with freedv-backend. Its copy in
+# src/3rdparty is the one to use (as freedv-backend itself does), so it has to
+# come before fdv_util's include folder, which has another.
+target_include_directories(fdv_rig_control BEFORE PRIVATE ${freedv_backend_SOURCE_DIR}/src/3rdparty)
 
 if(HAMLIB_ADD_DEPENDENCY)
 add_dependencies(fdv_rig_control hamlib)
@@ -33,5 +40,10 @@ if(NOT WIN32)
     # Uses a pseudo-terminal in place of a serial port.
     DefineFreeDVUnitTest(rig_control SerialPortRigControllerTest fdv_rig_control)
     target_include_directories(SerialPortRigControllerTest PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/.. ${CMAKE_CURRENT_BINARY_DIR}/..)
+
+    # Uses a fake TCI server on the loopback interface.
+    DefineFreeDVUnitTest(rig_control TciRigControllerTest fdv_rig_control)
+    target_include_directories(TciRigControllerTest PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/.. ${CMAKE_CURRENT_BINARY_DIR}/..)
+    target_include_directories(TciRigControllerTest BEFORE PRIVATE ${freedv_backend_SOURCE_DIR}/src/3rdparty)
 endif(NOT WIN32)
 endif(UNITTEST)

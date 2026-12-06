@@ -332,6 +332,7 @@ class MainFrame : public TopFrame
 #if defined(WIN32)
         void                    OpenOmniRig();
 #endif // defined(WIN32)
+        void                    OpenTciRig();
         void                    OpenSerialPort(void);
         void                    OpenPTTInPort(void);
         void                    ClosePTTInPort(void);
@@ -733,6 +734,7 @@ class MainFrame : public TopFrame
 #if defined(WIN32)
                 || rigControlConfig.useOmniRig
 #endif // defined(WIN32)
+                || rigControlConfig.useTci
                 ) && (rigControlConfig.hamlibEnableFreqModeChanges || rigControlConfig.hamlibEnableFreqChangesOnly));
 #else
             return true;

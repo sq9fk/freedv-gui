@@ -40,6 +40,7 @@
 #if defined(WIN32)
 #include "rig_control/omnirig/OmniRigController.h"
 #endif // defined(WIN32)
+#include "rig_control/tci/TciRigController.h"
 
 using namespace std::chrono_literals;
 
@@ -282,6 +283,46 @@ ComPortsDlg::ComPortsDlg(wxWindow* parent, wxWindowID id, const wxString& title,
     mainSizer->Add(omniRigBoxSizer, 0, static_cast<int>(wxEXPAND), 5);
     
 #endif // defined(WIN32)
+
+    //----------------------------------------------------------------------
+    // TCI for PTT/frequency control
+    //----------------------------------------------------------------------
+
+    wxStaticBox* tciBox = new wxStaticBox(panel, wxID_ANY, _("TCI Settings"));
+    wxStaticBoxSizer* tciBoxSizer = new wxStaticBoxSizer( tciBox, wxHORIZONTAL);
+
+    /* Use TCI checkbox. */
+
+    m_ckUseTci = new wxCheckBox(tciBox, wxID_ANY, _("Enable CAT control via TCI"), wxDefaultPosition, wxSize(-1, -1), 0);
+    m_ckUseTci->SetValue(false);
+    m_ckUseTci->SetToolTip(_("Control frequency, mode and PTT through the TCI server of SDR software such as ExpertSDR or Thetis"));
+    tciBoxSizer->Add(m_ckUseTci, 0, static_cast<int>(wxALL) | static_cast<int>(wxALIGN_CENTER_VERTICAL), 5);
+
+    /* TCI server host and port. */
+
+    tciBoxSizer->Add(new wxStaticText(tciBox, wxID_ANY, _("Host:"), wxDefaultPosition, wxDefaultSize, 0), 
+                      0, static_cast<int>(wxALL) | static_cast<int>(wxALIGN_CENTER_VERTICAL), 5);
+    m_tcTciHost = new wxTextCtrl(tciBox, wxID_ANY, wxEmptyString, wxDefaultPosition, wxSize(140, -1), 0);
+    m_tcTciHost->SetToolTip(_("Host name or IP address of the computer running the TCI server"));
+    tciBoxSizer->Add(m_tcTciHost, 0, static_cast<int>(wxALL) | static_cast<int>(wxALIGN_CENTER_VERTICAL), 5);
+
+    tciBoxSizer->Add(new wxStaticText(tciBox, wxID_ANY, _("Port:"), wxDefaultPosition, wxDefaultSize, 0), 
+                      0, static_cast<int>(wxALL) | static_cast<int>(wxALIGN_CENTER_VERTICAL), 5);
+    m_tcTciPort = new wxTextCtrl(tciBox, wxID_ANY, wxEmptyString, wxDefaultPosition, wxSize(70, -1), 0, wxTextValidator(wxFILTER_DIGITS));
+    tciBoxSizer->Add(m_tcTciPort, 0, static_cast<int>(wxALL) | static_cast<int>(wxALIGN_CENTER_VERTICAL), 5);
+
+    /* TCI transceiver combobox. */
+
+    tciBoxSizer->Add(new wxStaticText(tciBox, wxID_ANY, _("Transceiver:"), wxDefaultPosition, wxDefaultSize, 0), 
+                      0, static_cast<int>(wxALL) | static_cast<int>(wxALIGN_CENTER_VERTICAL), 5);
+    m_cbTciTrx = new wxComboBox(tciBox, wxID_ANY, wxEmptyString, wxDefaultPosition, wxSize(50, -1), 0, NULL, wxCB_DROPDOWN | wxCB_READONLY);
+    for (int trx = 1; trx <= 8; trx++)
+    {
+        m_cbTciTrx->Append(wxString::Format("%d", trx));
+    }
+    m_cbTciTrx->SetToolTip(_("Which of the TCI server's transceivers (receivers) to control"));
+    tciBoxSizer->Add(m_cbTciTrx, 0, static_cast<int>(wxALL) | static_cast<int>(wxALIGN_CENTER_VERTICAL), 5);
+    mainSizer->Add(tciBoxSizer, 0, static_cast<int>(wxEXPAND), 5);
     
     //----------------------------------------------------------------------
     // OK - Cancel - Apply
@@ -320,6 +361,7 @@ ComPortsDlg::ComPortsDlg(wxWindow* parent, wxWindowID id, const wxString& title,
 #if defined(WIN32)
     m_ckUseOmniRig->Connect(wxEVT_COMMAND_CHECKBOX_CLICKED, wxCommandEventHandler(ComPortsDlg::PTTUseOmniRigClicked), NULL, this);
 #endif // defined(WIN32)
+    m_ckUseTci->Connect(wxEVT_COMMAND_CHECKBOX_CLICKED, wxCommandEventHandler(ComPortsDlg::PTTUseTciClicked), NULL, this);
     
     m_ckUsePTTInput->Connect(wxEVT_COMMAND_CHECKBOX_CLICKED, wxCommandEventHandler(ComPortsDlg::PTTUseSerialInputClicked), NULL, this);
     m_cbRigName->Connect(wxEVT_COMBOBOX, wxCommandEventHandler(ComPortsDlg::HamlibRigNameChanged), NULL, this);
@@ -341,6 +383,7 @@ ComPortsDlg::~ComPortsDlg()
     this->Disconnect(wxEVT_INIT_DIALOG, wxInitDialogEventHandler(ComPortsDlg::OnInitDialog), NULL, this);
     m_ckUseHamlibPTT->Disconnect(wxEVT_COMMAND_CHECKBOX_CLICKED, wxCommandEventHandler(ComPortsDlg::PTTUseHamLibClicked), NULL, this);
     m_ckUseSerialPTT->Disconnect(wxEVT_COMMAND_CHECKBOX_CLICKED, wxCommandEventHandler(ComPortsDlg::PTTUseSerialClicked), NULL, this);
+    m_ckUseTci->Disconnect(wxEVT_COMMAND_CHECKBOX_CLICKED, wxCommandEventHandler(ComPortsDlg::PTTUseTciClicked), NULL, this);
     m_ckUsePTTInput->Disconnect(wxEVT_COMMAND_CHECKBOX_CLICKED, wxCommandEventHandler(ComPortsDlg::PTTUseSerialInputClicked), NULL, this);
     m_cbRigName->Disconnect(wxEVT_COMBOBOX, wxCommandEventHandler(ComPortsDlg::HamlibRigNameChanged), NULL, this);
     m_buttonOK->Disconnect(wxEVT_COMMAND_BUTTON_CLICKED, wxCommandEventHandler(ComPortsDlg::OnOK), NULL, this);
@@ -482,6 +525,13 @@ void ComPortsDlg::ExchangeData(int inout)
         m_ckUseOmniRig->SetValue(wxGetApp().appConfiguration.rigControlConfiguration.useOmniRig);
         m_cbOmniRigRigId->SetSelection(wxGetApp().appConfiguration.rigControlConfiguration.omniRigRigId);
 #endif // defined(WIN32)
+
+        /* TCI */
+        m_ckUseTci->SetValue(wxGetApp().appConfiguration.rigControlConfiguration.useTci);
+        m_tcTciHost->SetValue(wxGetApp().appConfiguration.rigControlConfiguration.tciHost);
+        m_tcTciPort->SetValue(wxString::Format("%u", wxGetApp().appConfiguration.rigControlConfiguration.tciPort.get()));
+        auto tciTrx = (int)wxGetApp().appConfiguration.rigControlConfiguration.tciTrx.get();
+        m_cbTciTrx->SetSelection(tciTrx < (int)m_cbTciTrx->GetCount() ? tciTrx : 0);
         
         updateControlState();
     }
@@ -537,6 +587,24 @@ void ComPortsDlg::ExchangeData(int inout)
         wxGetApp().appConfiguration.rigControlConfiguration.useOmniRig = m_ckUseOmniRig->GetValue();
         wxGetApp().appConfiguration.rigControlConfiguration.omniRigRigId = m_cbOmniRigRigId->GetCurrentSelection();
 #endif // defined(WIN32)
+
+        /* TCI */
+        wxGetApp().appConfiguration.rigControlConfiguration.useTci = m_ckUseTci->GetValue();
+        wxString tciHost = m_tcTciHost->GetValue();
+        tciHost.Trim(true).Trim(false);
+        if (!tciHost.IsEmpty())
+        {
+            wxGetApp().appConfiguration.rigControlConfiguration.tciHost = tciHost;
+        }
+        unsigned int tciPort = 0;
+        if (ReadTcpPort(m_tcTciPort->GetValue(), tciPort))
+        {
+            wxGetApp().appConfiguration.rigControlConfiguration.tciPort = tciPort;
+        }
+        if (m_cbTciTrx->GetCurrentSelection() >= 0)
+        {
+            wxGetApp().appConfiguration.rigControlConfiguration.tciTrx = m_cbTciTrx->GetCurrentSelection();
+        }
         
         wxGetApp().appConfiguration.save(pConfig);
     }
@@ -552,6 +620,7 @@ void ComPortsDlg::PTTUseHamLibClicked(wxCommandEvent&)
 #if defined(WIN32)
     m_ckUseOmniRig->SetValue(false);
 #endif // defined(WIN32)
+    m_ckUseTci->SetValue(false);
     
     updateControlState();
 }
@@ -807,6 +876,72 @@ void ComPortsDlg::OnTest(wxCommandEvent&) {
         omniRigThread.detach();
     }  
 #endif // defined(WIN32)
+    else if (m_ckUseTci->IsChecked())
+    {
+        wxString host = m_tcTciHost->GetValue();
+        host.Trim(true).Trim(false);
+        unsigned int port = 0;
+        if (host.IsEmpty() || !ReadTcpPort(m_tcTciPort->GetValue(), port))
+        {
+            wxMessageBox("Please enter the host name and port of the TCI server.", 
+                wxT("Error"), wxOK | wxICON_ERROR, this);
+            isTesting_ = false;
+            updateControlState();
+            return;
+        }
+
+        // try to open rig
+        std::shared_ptr<TciRigController> rig = 
+            std::make_shared<TciRigController>(
+                (const char*)host.ToUTF8(), (int)port, 
+                m_cbTciTrx->GetCurrentSelection() >= 0 ? m_cbTciTrx->GetCurrentSelection() : 0);
+
+        rig->onRigError += [=, this](IRigController*, std::string const& error) {
+            CallAfter([=, this]() {
+                wxMessageBox(wxString::Format("Couldn't control the radio via TCI (%s)", error),
+                    wxT("Error"), wxOK | wxICON_ERROR, this);
+            });
+
+            finish();
+        };
+
+        // (As above: the handlers the controller holds mustn't hold it back.)
+        std::weak_ptr<TciRigController> weakRig = rig;
+        rig->onRigConnected += [=](IRigController*) {
+            if (auto r = weakRig.lock()) r->ptt(true);
+        };
+
+        rig->onPttChange += [=](IRigController*, bool state) {
+            if (state)
+            {
+                std::this_thread::sleep_for(1s);
+                if (auto r = weakRig.lock()) r->ptt(false);
+            }
+            else
+            {
+                finish();
+            }
+        };
+
+        std::thread tciThread([=, this]() mutable {
+            rig->connect();
+
+            {
+                std::unique_lock<std::mutex> lk(*mtx);
+                cv->wait(lk, [finished]() { return *finished; });
+            }
+        
+            // (As above: let go of the radio before Test PTT can be used again.)
+            rig->disconnect();
+            rig.reset();
+            
+            CallAfter([this]() {
+                isTesting_ = false;
+                updateControlState();
+            });
+        });
+        tciThread.detach();
+    }
 }
 
 #if defined(WIN32)
@@ -816,9 +951,27 @@ void ComPortsDlg::OnTest(wxCommandEvent&) {
 void ComPortsDlg::PTTUseOmniRigClicked(wxCommandEvent&)
 {
     m_ckUseHamlibPTT->SetValue(false);
+    m_ckUseTci->SetValue(false);
     updateControlState();
 }
 #endif // defined(WIN32)
+
+//-------------------------------------------------------------------------
+// PTTUseTciClicked()
+//-------------------------------------------------------------------------
+void ComPortsDlg::PTTUseTciClicked(wxCommandEvent&)
+{
+    // TCI does the same job as Hamlib or OmniRig, so only one of them can be
+    // used. (Serial port PTT can be used alongside it.)
+    if (m_ckUseTci->GetValue())
+    {
+        m_ckUseHamlibPTT->SetValue(false);
+#if defined(WIN32)
+        m_ckUseOmniRig->SetValue(false);
+#endif // defined(WIN32)
+    }
+    updateControlState();
+}
 
 //-------------------------------------------------------------------------
 // PTTUseSerialClicked()
@@ -917,6 +1070,7 @@ void ComPortsDlg::updateControlState()
 #if defined(WIN32)
     m_ckUseOmniRig->Enable(!isTesting_);
 #endif // defined(WIN32)
+    m_ckUseTci->Enable(!isTesting_);
     
     m_cbRigName->Enable(!isTesting_ && m_ckUseHamlibPTT->GetValue());
     m_cbSerialPort->Enable(!isTesting_ && m_ckUseHamlibPTT->GetValue());
@@ -937,8 +1091,12 @@ void ComPortsDlg::updateControlState()
 #if defined(WIN32)
     m_cbOmniRigRigId->Enable(!isTesting_ && m_ckUseOmniRig->GetValue());
 #endif // defined(WIN32)
+
+    m_tcTciHost->Enable(!isTesting_ && m_ckUseTci->GetValue());
+    m_tcTciPort->Enable(!isTesting_ && m_ckUseTci->GetValue());
+    m_cbTciTrx->Enable(!isTesting_ && m_ckUseTci->GetValue());
     
-    m_buttonTest->Enable(!isTesting_ && (m_ckUseHamlibPTT->GetValue() || m_ckUseSerialPTT->GetValue()
+    m_buttonTest->Enable(!isTesting_ && (m_ckUseHamlibPTT->GetValue() || m_ckUseSerialPTT->GetValue() || m_ckUseTci->GetValue()
 #if defined(WIN32)
          || m_ckUseOmniRig->GetValue()
 #endif // defined(WIN32)

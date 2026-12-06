@@ -82,6 +82,12 @@ class ComPortsDlg : public wxDialog
         wxCheckBox    *m_ckUseOmniRig;
         wxComboBox    *m_cbOmniRigRigId;
 #endif // defined(WIN32)
+
+        /* TCI Settings */
+        wxCheckBox    *m_ckUseTci;
+        wxTextCtrl    *m_tcTciHost;
+        wxTextCtrl    *m_tcTciPort;
+        wxComboBox    *m_cbTciTrx;
         
         /* Test - Ok - Cancel - Apply */
 
@@ -101,6 +107,8 @@ protected:
 #if defined(WIN32)
         void PTTUseOmniRigClicked(wxCommandEvent& event);
 #endif // deinfed(WIN32)
+
+        void PTTUseTciClicked(wxCommandEvent& event);
         
         void PTTUseSerialInputClicked(wxCommandEvent& event);
         void HamlibRigNameChanged(wxCommandEvent& event);
