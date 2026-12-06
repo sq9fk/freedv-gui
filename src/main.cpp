@@ -48,6 +48,7 @@
 #include "os/os_interface.h"
 #include "freedv_interface.h"
 #include "audio/AudioEngineFactory.h"
+#include "audio/TciAudioEngine.h"
 #include "codec2_fdmdv.h"
 #include "pipeline/TxRxThread.h"
 #include "reporting/pskreporter.h"
@@ -1035,6 +1036,10 @@ int MainApp::OnExit()
 void MainFrame::loadConfiguration_()
 {
     wxGetApp().appConfiguration.load(pConfig);
+
+    // The radio's audio is offered as a device when it's controlled via TCI.
+    auto& rigConfig = wxGetApp().appConfiguration.rigControlConfiguration;
+    TciAudioEngine::SetServer(rigConfig.useTci, (const char*)rigConfig.tciHost->ToUTF8(), (int)rigConfig.tciPort.get(), (int)rigConfig.tciTrx.get());
     
     // restore frame position and size
     int x = wxGetApp().appConfiguration.mainWindowLeft;

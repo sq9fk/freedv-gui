@@ -285,7 +285,14 @@ void TciRigController::pttImpl_(bool state)
     pttSet_ = state;
     pttAckPending_ = true;
     pttRequestedAt_ = std::chrono::steady_clock::now();
-    send_("trx:" + std::to_string(trx_) + "," + (state ? "true" : "false") + ";");
+    // Keying with TCI as the source has the server transmit the audio sent
+    // to it over TCI (by a TCI audio device) rather than its usual input.
+    std::string source;
+    if (state && session_ && session_->hasTxAudio(trx_))
+    {
+        source = ",tci";
+    }
+    send_("trx:" + std::to_string(trx_) + "," + (state ? "true" : "false") + source + ";");
     pttAckTimer_.restart();
 }
 

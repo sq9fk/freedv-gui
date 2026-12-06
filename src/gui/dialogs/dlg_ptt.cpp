@@ -41,6 +41,7 @@
 #include "rig_control/omnirig/OmniRigController.h"
 #endif // defined(WIN32)
 #include "rig_control/tci/TciRigController.h"
+#include "audio/TciAudioEngine.h"
 
 using namespace std::chrono_literals;
 
@@ -605,6 +606,11 @@ void ComPortsDlg::ExchangeData(int inout)
         {
             wxGetApp().appConfiguration.rigControlConfiguration.tciTrx = m_cbTciTrx->GetCurrentSelection();
         }
+
+        // The radio's audio is offered as a device when it's controlled via
+        // TCI (see Tools > Audio Config).
+        auto& rigConfig = wxGetApp().appConfiguration.rigControlConfiguration;
+        TciAudioEngine::SetServer(rigConfig.useTci, (const char*)rigConfig.tciHost->ToUTF8(), (int)rigConfig.tciPort.get(), (int)rigConfig.tciTrx.get());
         
         wxGetApp().appConfiguration.save(pConfig);
     }

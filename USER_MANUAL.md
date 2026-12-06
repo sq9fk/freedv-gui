@@ -227,8 +227,13 @@ and mode (as Hamlib does; see "Enable frequency and mode changes" in Tools->Opti
 TCI can be combined with serial port PTT, in which case the serial port keys the radio
 and TCI only follows and changes its frequency and mode.
 
-Audio is not exchanged over TCI: the From Radio and To Radio sound devices are still
-needed, e.g. the virtual audio devices that come with your SDR software.
+The radio's audio can be exchanged over TCI as well, in place of sound devices (or
+the virtual audio devices that come with your SDR software): once TCI is enabled here,
+a sound device named "TCI" can be chosen as the From Radio and To Radio device in
+Tools->Audio Config. It's the audio of the transceiver chosen above, in mono at 48 kHz.
+When TCI is the To Radio device, FreeDV keys the radio with TCI as the source of the
+audio to transmit, so TCI has to key the radio (not serial port PTT) for that audio
+to be transmitted.
 
 #### Icom Radio Configuration 
 
@@ -1028,6 +1033,7 @@ LDPC | Low Density Parity Check Codes - a family of powerful FEC codes
     * Reporting: refuse a callsign that FreeDV Reporter won't accept, and when its server refuses the one FreeDV has, say so and show the other stations instead of an empty list. Received callsigns are only reported when the whole text is one. (PR #1670)
 2. Enhancements:
     * Add rig control (PTT, frequency and mode) via TCI, the network interface provided by SDR software such as ExpertSDR and Thetis. (PR #1679)
+    * Add a "TCI" sound device, for the radio's audio over TCI. (PR #TBD)
 3. Documentation:
     * User manual: Update reference to Experimental Features section. (PR #1613)
     * User manual: Explain why the sound server can move FreeDV's audio on Linux, and the audio problems caused by several USB audio devices sharing a hub. (PR #1652)
