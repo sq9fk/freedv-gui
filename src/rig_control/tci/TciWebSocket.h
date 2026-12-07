@@ -1,6 +1,6 @@
 //=========================================================================
 // Name:            TciWebSocket.h
-// Purpose:         Plain (text frame) WebSocket client used for TCI.
+// Purpose:         WebSocket client used for TCI.
 //
 // Authors:         SQ9FK
 // License:
@@ -34,9 +34,9 @@
 #include "TcpConnectionHandler.h"
 
 // A WebSocket client for one connection to a TCI server: TCI is ASCII
-// commands in text frames (binary frames carry audio and IQ, which aren't
-// used here). The WebSocket protocol runs over TcpConnectionHandler the same
-// way SocketIoClient's does.
+// commands in text frames, and audio (or IQ) streams in binary ones. The
+// WebSocket protocol runs over TcpConnectionHandler the same way
+// SocketIoClient's does.
 //
 // The handlers are given to the constructor and run on this object's own
 // thread, so they should only hand the event over to their owner (e.g. by
@@ -47,8 +47,9 @@ public:
     using OnOpenFn = std::function<void()>;
     using OnCloseFn = std::function<void()>;
     using OnTextFn = std::function<void(std::string const&)>;
+    using OnBinaryFn = std::function<void(std::string const&)>;
 
-    TciWebSocket(OnOpenFn onOpen, OnCloseFn onClose, OnTextFn onTextReceived);
+    TciWebSocket(OnOpenFn onOpen, OnCloseFn onClose, OnTextFn onTextReceived, OnBinaryFn onBinaryReceived = nullptr);
     virtual ~TciWebSocket();
 
     // Connects to the server, waiting until the TCP connection has been made
@@ -58,6 +59,9 @@ public:
 
     // Queues one text frame. Dropped if the WebSocket isn't open.
     void sendText(std::string const& text);
+
+    // Queues one binary frame. Dropped if the WebSocket isn't open.
+    void sendBinary(std::string data);
 
     // Sends a close frame (if open) and drops the connection.
     std::future<void> close();
@@ -69,6 +73,7 @@ private:
     OnOpenFn onOpenFn_;
     OnCloseFn onCloseFn_;
     OnTextFn onTextFn_;
+    OnBinaryFn onBinaryFn_;
 
     WebSocketClient client_;
     WebSocketClient::connection_ptr connection_;
