@@ -460,6 +460,11 @@ class MainFrame : public TopFrame
         int64_t                 voxSeenFirstTxOutputNs_{0};
         // A trigger that came while TX was ending, acted on once back on RX.
         int64_t                 voxDeferredTriggerNs_{0};
+        // Logging the microphone's level when VOX didn't trigger.
+        static constexpr int    VOX_IDLE_REPORT_MS = 1000;
+        static constexpr int    VOX_NEAR_MISS_DB = 15;
+        int64_t                 voxIdleSinceNs_{0};
+        uint32_t                voxBlockedLoggedTrigger_{0};
         int                     voxAppliedThreshold_{INT_MIN};
         int                     voxAppliedHangMs_{-1};
         int                     voxAppliedPreTriggerMs_{-1};
