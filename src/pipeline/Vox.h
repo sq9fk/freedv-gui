@@ -216,7 +216,7 @@ public:
     int lastPreRollMs() const { return lastPreRollMs_.load(std::memory_order_acquire); }
     float lastTriggerLevelDbfs() const { return lastTriggerLevelDbfs_.load(std::memory_order_acquire); }
 
-    static int64_t nowNs() FREEDV_NONBLOCKING;
+    static int64_t nowNanoseconds() FREEDV_NONBLOCKING;
 
 private:
     std::atomic<bool> enabled_;
@@ -303,7 +303,7 @@ bool VoxEngine::takeTxInput(const short* block, size_t numSamples, WriteFn&& wri
         }
 
         lastPreRollMs_.store((int)((blockStart - start) * 1000 / sampleRate_), std::memory_order_release);
-        lastGateOpenNs_.store(nowNs(), std::memory_order_release);
+        lastGateOpenNs_.store(nowNanoseconds(), std::memory_order_release);
         awaitingFirstTxOutput_.store(true, std::memory_order_release);
 
         // Everything from start up to the end of this block, straight out of
