@@ -24,7 +24,6 @@
 
 #include <wx/clrpicker.h>
 #include <wx/listctrl.h>
-#include <wx/spinctrl.h>
 #include <map>
 #include <vector>
 #include <functional>
@@ -152,9 +151,9 @@ class OptionsDlg : public wxDialog
 
         /* Experimental VOX options */
         wxCheckBox    *m_ckboxVoxEnabled;
-        wxSpinCtrl    *m_spinVoxThresholdDbfs;
-        wxSpinCtrl    *m_spinVoxHangMs;
-        wxSpinCtrl    *m_spinVoxPreTriggerMs;
+        wxTextCtrl    *m_txtVoxThresholdDbfs;
+        wxTextCtrl    *m_txtVoxHangMs;
+        wxTextCtrl    *m_txtVoxPreTriggerMs;
         void           updateVoxControls_();
         
         /* Waterfall color */
