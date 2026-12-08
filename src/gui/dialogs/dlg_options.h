@@ -24,6 +24,7 @@
 
 #include <wx/clrpicker.h>
 #include <wx/listctrl.h>
+#include <wx/spinctrl.h>
 #include <map>
 #include <vector>
 #include <functional>
@@ -73,6 +74,7 @@ class OptionsDlg : public wxDialog
         void    OnEnableSpacebarForPTT(wxCommandEvent& event);
         void    OnSetPTTKey(wxCommandEvent& event);
         void    OnTOTTimerEnable(wxCommandEvent& event);
+        void    OnVoxEnableOrExperimental(wxCommandEvent& event);
         void    OnDialogCharHook(wxKeyEvent& event);
         void    OnPTTKeyCapture(wxKeyEvent& event);
         void    enterPTTCaptureMode_();
@@ -154,6 +156,13 @@ class OptionsDlg : public wxDialog
         /* Time-Out Timer options */
         wxCheckBox    *m_ckboxTOTTimerEnabled;
         wxTextCtrl    *m_txtTOTTimerSecs;
+
+        /* Experimental VOX options */
+        wxCheckBox    *m_ckboxVoxEnabled;
+        wxSpinCtrl    *m_spinVoxThresholdDbfs;
+        wxSpinCtrl    *m_spinVoxHangMs;
+        wxSpinCtrl    *m_spinVoxPreTriggerMs;
+        void           updateVoxControls_();
         
         /* Waterfall color */
         wxRadioButton *m_waterfallColorScheme1; // Multicolored

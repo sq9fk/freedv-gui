@@ -24,6 +24,7 @@
 #include "gui/dialogs/monitor_volume_adj.h"
 #include "gui/dialogs/log_entry.h"
 #include "gui/util/FrequencyOps.h"
+#include "pipeline/Vox.h"
 
 #if defined(WIN32)
 #include "rig_control/omnirig/OmniRigController.h"
@@ -80,6 +81,24 @@ extern std::atomic<bool> endingTx;
 extern std::atomic<int> g_outfifo1_empty;
 extern std::atomic<bool> g_voice_keyer_tx;
 extern paCallBackData* g_rxUserdata;
+
+// Experimental VOX: see OnVoxTimer().
+namespace
+{
+    // When the radio was last asked to change PTT, for timing its answer
+    // (onRigPttChange_() runs on the rig control thread).
+    std::atomic<int64_t> voxPttCommandNs_{0};
+
+    const char* const VOX_MARK_NAMES[] = {
+        "speech onset", "trigger", "togglePTT (on)", "PTT on sent to radio", "TX audio enabled (g_tx)",
+        "mic audio to TX pipeline", "first modem audio out",
+        "release", "togglePTT (off)", "end of over started (endingTx)", "EOO queued", "TX audio drained",
+        "PTT off sent to radio", "back on RX",
+    };
+    static_assert(sizeof(VOX_MARK_NAMES) / sizeof(VOX_MARK_NAMES[0]) == 14, "one name per VoxMark");
+
+    double nsToMs(int64_t ns) { return ns / 1.0e6; }
+}
 
 extern std::atomic<SNDFILE*>            g_sfRecFileFromModulator;
 extern std::atomic<bool>                g_recFileFromModulator;
@@ -625,6 +644,15 @@ void MainFrame::reportSideband_(IReporter::Sideband sideband)
 //-------------------------------------------------------------------------
 void MainFrame::onRigPttChange_(bool pttState)
 {
+    if (g_voxEngine.enabled())
+    {
+        int64_t sentNs = voxPttCommandNs_.load(std::memory_order_acquire);
+        if (sentNs != 0)
+        {
+            log_info("VOX timing: radio confirmed PTT %s %.1f ms after it was sent", pttState ? "on" : "off", nsToMs(VoxEngine::nowNs() - sentNs));
+        }
+    }
+
     if (pttState)
     {
         return;
@@ -1354,6 +1382,286 @@ void MainFrame::OnPttKeyPollTimer(wxTimerEvent&)
     }
 }
 
+//-------------------------------------------------------------------------
+// Experimental VOX.
+//
+// The level detector runs on the microphone's audio thread (see
+// pipeline/Vox.h). This polls what it decided and keys or unkeys the radio
+// through togglePTT(), as the PTT button and PTT input do, so that every
+// way of keying the radio (Hamlib, OmniRig, serial port) works with it.
+// As with PTT input (#1151), nothing changes while togglePTT() is changing
+// over between TX and RX: a trigger while TX is ending is acted on once
+// FreeDV is back on RX, as a new over.
+//
+// Each step of keying and unkeying is logged with its time ("VOX timing"),
+// relative to the trigger or release, for measuring whether VOX is viable.
+//-------------------------------------------------------------------------
+
+
+void MainFrame::voxMark_(VoxMark mark, int64_t ns)
+{
+    if (!g_voxEngine.enabled())
+    {
+        return;
+    }
+
+    if (ns == 0)
+    {
+        ns = VoxEngine::nowNs();
+    }
+    voxTimeline_[(int)mark] = ns;
+
+    if (mark == VoxMark::PttCmdOn || mark == VoxMark::PttCmdOff)
+    {
+        voxPttCommandNs_.store(ns, std::memory_order_release);
+    }
+
+    // Relative to what started this half of the over: the trigger/release
+    // for VOX, or the start of togglePTT() for anything else.
+    bool keying = mark < VoxMark::Release;
+    int64_t reference;
+    const char* referenceName;
+    if (keying)
+    {
+        reference = voxTxActive_ ? voxTimeline_[(int)VoxMark::Trigger] : voxTimeline_[(int)VoxMark::TogglePttOn];
+        referenceName = voxTxActive_ ? "VOX trigger" : "PTT";
+    }
+    else
+    {
+        reference = voxReleaseIssued_ ? voxTimeline_[(int)VoxMark::Release] : voxTimeline_[(int)VoxMark::TogglePttOff];
+        referenceName = voxReleaseIssued_ ? "VOX release" : "PTT release";
+    }
+
+    if (reference != 0 && mark != VoxMark::Trigger && mark != VoxMark::Release)
+    {
+        log_info("VOX timing: %s at %+.1f ms after %s", VOX_MARK_NAMES[(int)mark], nsToMs(ns - reference), referenceName);
+    }
+}
+
+void MainFrame::voxLogStartSummary_()
+{
+    if (!g_voxEngine.enabled())
+    {
+        return;
+    }
+
+    auto& t = voxTimeline_;
+    auto since = [&](VoxMark from, VoxMark to) {
+        int64_t a = t[(int)from];
+        int64_t b = t[(int)to];
+        return (a != 0 && b != 0) ? nsToMs(b - a) : -1.0;
+    };
+
+    if (voxTxActive_)
+    {
+        log_info(
+            "VOX summary (keying): onset->trigger %.1f ms, trigger->togglePTT %.1f ms, ->PTT sent %.1f ms, ->g_tx %.1f ms, "
+            "->mic to TX pipeline %.1f ms (%d ms pre-roll), ->first modem audio %.1f ms; speech onset->first modem audio %.1f ms",
+            since(VoxMark::TriggerOnset, VoxMark::Trigger),
+            since(VoxMark::Trigger, VoxMark::TogglePttOn),
+            since(VoxMark::Trigger, VoxMark::PttCmdOn),
+            since(VoxMark::Trigger, VoxMark::TxOn),
+            since(VoxMark::Trigger, VoxMark::GateOpen),
+            g_voxEngine.lastPreRollMs(),
+            since(VoxMark::Trigger, VoxMark::FirstModemOut),
+            since(VoxMark::TriggerOnset, VoxMark::FirstModemOut));
+    }
+    else
+    {
+        log_info(
+            "VOX summary (keying by PTT): togglePTT->PTT sent %.1f ms, ->g_tx %.1f ms, ->first modem audio %.1f ms",
+            since(VoxMark::TogglePttOn, VoxMark::PttCmdOn),
+            since(VoxMark::TogglePttOn, VoxMark::TxOn),
+            since(VoxMark::TogglePttOn, VoxMark::FirstModemOut));
+    }
+}
+
+void MainFrame::voxLogEndSummary_()
+{
+    if (!g_voxEngine.enabled())
+    {
+        return;
+    }
+
+    auto& t = voxTimeline_;
+    VoxMark from = voxReleaseIssued_ ? VoxMark::Release : VoxMark::TogglePttOff;
+    auto since = [&](VoxMark to) {
+        int64_t a = t[(int)from];
+        int64_t b = t[(int)to];
+        return (a != 0 && b != 0) ? nsToMs(b - a) : -1.0;
+    };
+
+    log_info(
+        "VOX summary (unkeying, from %s): ->togglePTT %.1f ms, ->endingTx %.1f ms, ->EOO queued %.1f ms, ->TX drained %.1f ms, "
+        "->PTT off sent %.1f ms, ->back on RX %.1f ms; re-triggers while TX was ending: %d",
+        voxReleaseIssued_ ? "VOX release" : "PTT release",
+        since(VoxMark::TogglePttOff), since(VoxMark::EndingTx), since(VoxMark::EooQueued),
+        since(VoxMark::TxDrained), since(VoxMark::PttCmdOff), since(VoxMark::RxOn),
+        voxRetriggersDuringEnd_);
+}
+
+void MainFrame::applyVoxSettings_()
+{
+    auto& config = wxGetApp().appConfiguration;
+    bool enabled = config.experimentalFeatures && config.voxEnabled;
+    if (enabled != g_voxEngine.enabled())
+    {
+        log_info("Experimental VOX %s", enabled ? "enabled" : "disabled");
+        g_voxEngine.setEnabled(enabled);
+        if (!enabled)
+        {
+            voxTxActive_ = false;
+            voxReleaseIssued_ = false;
+            voxLockout_ = false;
+            voxDeferredTriggerNs_ = 0;
+        }
+    }
+
+    if (config.voxThresholdDbfs != voxAppliedThreshold_ ||
+        config.voxHangMs != voxAppliedHangMs_ ||
+        config.voxPreTriggerMs != voxAppliedPreTriggerMs_)
+    {
+        voxAppliedThreshold_ = config.voxThresholdDbfs;
+        voxAppliedHangMs_ = config.voxHangMs;
+        voxAppliedPreTriggerMs_ = config.voxPreTriggerMs;
+        g_voxEngine.configure((float)voxAppliedThreshold_, voxAppliedHangMs_, voxAppliedPreTriggerMs_);
+        log_info("VOX: threshold %d dBFS, hang %d ms, pre-trigger %d ms", voxAppliedThreshold_, voxAppliedHangMs_, voxAppliedPreTriggerMs_);
+    }
+}
+
+void MainFrame::OnVoxTimer(wxTimerEvent&)
+{
+    applyVoxSettings_();
+    if (!g_voxEngine.enabled())
+    {
+        return;
+    }
+
+    // What the detector did since last time. This also runs from the
+    // Yield()s inside togglePTT(), which is how a re-trigger while TX is
+    // ending gets seen.
+    auto triggers = g_voxEngine.triggerCount();
+    auto releases = g_voxEngine.releaseCount();
+    bool newTrigger = triggers != voxSeenTriggers_;
+    bool newRelease = releases != voxSeenReleases_;
+    voxSeenTriggers_ = triggers;
+    voxSeenReleases_ = releases;
+    bool tx = g_tx.load(std::memory_order_acquire);
+
+    if (newRelease)
+    {
+        log_info("VOX: released (no speech for the hang time)");
+    }
+    if (newTrigger)
+    {
+        log_info("VOX: triggered at %.1f dBFS, %.1f ms after the speech started (polled %.1f ms after the trigger)",
+            g_voxEngine.lastTriggerLevelDbfs(),
+            nsToMs(g_voxEngine.lastTriggerNs() - g_voxEngine.lastOnsetNs()),
+            nsToMs(VoxEngine::nowNs() - g_voxEngine.lastTriggerNs()));
+
+        if (txChangeoverOccurring_ && voxEndPhase_ != nullptr)
+        {
+            voxRetriggersDuringEnd_++;
+            voxDeferredTriggerNs_ = g_voxEngine.lastTriggerNs();
+            log_info("VOX: re-triggered while TX is ending (%s, %.1f ms after togglePTT (off)); "
+                     "the over can't be resumed, so a new one starts once back on RX",
+                voxEndPhase_, nsToMs(voxDeferredTriggerNs_ - voxTimeline_[(int)VoxMark::TogglePttOff]));
+        }
+    }
+
+    // The first modem audio going to the radio.
+    auto firstTxOutputNs = g_voxEngine.firstTxOutputNs();
+    if (firstTxOutputNs != voxSeenFirstTxOutputNs_)
+    {
+        voxSeenFirstTxOutputNs_ = firstTxOutputNs;
+        if (tx && firstTxOutputNs != 0)
+        {
+            voxMark_(VoxMark::GateOpen, g_voxEngine.lastGateOpenNs());
+            voxMark_(VoxMark::FirstModemOut, firstTxOutputNs);
+            voxLogStartSummary_();
+        }
+    }
+
+    // No PTT changes while changing over (as for PTT input, #1151), or
+    // while VOX shouldn't be keying anything.
+    if (txChangeoverOccurring_ || applyingSettings_ ||
+        !m_RxRunning.load(std::memory_order_acquire) || isReceiveOnly() ||
+        vk_state != VK_IDLE || m_btnTogTune->GetValue())
+    {
+        return;
+    }
+
+    bool active = g_voxEngine.active();
+
+    if (voxTxActive_ && !tx)
+    {
+        // A TX VOX started is over.
+        if (!voxReleaseIssued_)
+        {
+            // Ended by something else: the PTT button, the TOT... Don't key
+            // again until the operator stops talking.
+            log_info("VOX: TX was ended by something other than VOX");
+            voxLockout_ = active;
+        }
+        voxTxActive_ = false;
+        voxReleaseIssued_ = false;
+    }
+
+    if (voxLockout_)
+    {
+        if (active)
+        {
+            return;
+        }
+        log_info("VOX: microphone quiet again, VOX may key");
+        voxLockout_ = false;
+    }
+
+    if (active && !tx && !m_btnTogPTT->GetValue())
+    {
+        voxTxActive_ = true;
+        voxReleaseIssued_ = false;
+        voxRetriggersDuringEnd_ = 0;
+        for (auto& ns : voxTimeline_)
+        {
+            ns = 0;
+        }
+        voxTimeline_[(int)VoxMark::TriggerOnset] = g_voxEngine.lastOnsetNs();
+        voxTimeline_[(int)VoxMark::Trigger] = g_voxEngine.lastTriggerNs();
+        if (voxDeferredTriggerNs_ != 0)
+        {
+            log_info("VOX: keying for the re-trigger while TX was ending, %.1f ms after it",
+                nsToMs(VoxEngine::nowNs() - voxDeferredTriggerNs_));
+            voxDeferredTriggerNs_ = 0;
+        }
+        else
+        {
+            log_info("VOX: keying");
+        }
+
+        // The TX pipeline gets the audio from the pre-trigger time before
+        // the trigger, so the start of what's said isn't lost.
+        g_voxEngine.armPreTrigger(true);
+        m_btnTogPTT->SetValue(true);
+        togglePTT();
+
+        if (!g_tx.load(std::memory_order_acquire))
+        {
+            // togglePTT() didn't start TX (e.g. settings were being applied).
+            g_voxEngine.armPreTrigger(false);
+            voxTxActive_ = false;
+        }
+    }
+    else if (!active && tx && voxTxActive_ && !voxReleaseIssued_ && m_btnTogPTT->GetValue())
+    {
+        voxReleaseIssued_ = true;
+        voxTimeline_[(int)VoxMark::Release] = g_voxEngine.lastReleaseNs();
+        log_info("VOX: unkeying");
+        m_btnTogPTT->SetValue(false);
+        togglePTT();
+    }
+}
+
 void MainFrame::OnTOTWarningTimer(wxTimerEvent&)
 {
     if (!g_tx.load(std::memory_order_acquire) || m_totCurrentDurationMs <= 0)
@@ -1478,6 +1786,29 @@ void MainFrame::togglePTT(void) {
     // the drain loops below, which would corrupt newTx at the end if not checked.
     const bool wasInTx = g_tx.load(std::memory_order_acquire);
 
+    // For the experimental VOX's timing (see OnVoxTimer()).
+    if (wasInTx)
+    {
+        for (int mark = (int)VoxMark::TogglePttOff; mark < (int)VoxMark::Count; mark++)
+        {
+            voxTimeline_[mark] = 0;
+        }
+        voxEndPhase_ = "before the end of over starts";
+        voxMark_(VoxMark::TogglePttOff);
+    }
+    else
+    {
+        if (!voxTxActive_)
+        {
+            for (auto& ns : voxTimeline_)
+            {
+                ns = 0;
+            }
+        }
+        voxEndPhase_ = nullptr;
+        voxMark_(VoxMark::TogglePttOn);
+    }
+
     // Change tabbed page in centre panel depending on PTT state
 
     if (wasInTx)
@@ -1562,12 +1893,15 @@ void MainFrame::togglePTT(void) {
         g_eoo_enqueued.store(false, std::memory_order_release);
         endingTx.store(true, std::memory_order_release);
 
+        voxEndPhase_ = "end of over being encoded";
+        voxMark_(VoxMark::EndingTx);
         auto beginTime = std::chrono::high_resolution_clock::now();
         while(true)
         {
             if (g_eoo_enqueued.load(std::memory_order_acquire))
             {
                 log_info("Detected that EOO has been enqueued");
+                voxMark_(VoxMark::EooQueued);
                 break;
             }
 
@@ -1582,6 +1916,7 @@ void MainFrame::togglePTT(void) {
             }
         }
 
+        voxEndPhase_ = "EOO queued, waiting for it to go out";
         // outfifo1 is kept close to full during TX and is sized to fit several EOO
         // blocks, so it can hold around a second of audio once the EOO is queued.
         // Wait for at least as long as it takes to play out everything in it rather
@@ -1598,6 +1933,8 @@ void MainFrame::togglePTT(void) {
             if (diff >= std::chrono::milliseconds(drainTimeoutMs) || (tmp != sample))
             {
                 log_info("All TX finished (diff = %d ms, fifo_empty = %d, sample = %d), going out of PTT", (int)std::chrono::duration_cast<std::chrono::milliseconds>(diff).count(), tmp, sample);
+                voxEndPhase_ = "TX audio drained, waiting for the sound card's latency and the TX/RX delay";
+                voxMark_(VoxMark::TxDrained);
                 break;
             }
 
@@ -1662,6 +1999,8 @@ void MainFrame::togglePTT(void) {
         
         g_tx.store(false, std::memory_order_release);
         endingTx.store(false, std::memory_order_release);
+        voxEndPhase_ = "back on RX, finishing the changeover";
+        voxMark_(VoxMark::RxOn);
         
         auto pttInPortResume = snapshotPTTInSerialPort();
         if (pttInPortResume)
@@ -1739,7 +2078,12 @@ void MainFrame::togglePTT(void) {
     auto rigPtt = snapshotRigPttController();
     if (rigPtt != nullptr && rigPtt->isConnected())
     {
+        voxMark_(newTx ? VoxMark::PttCmdOn : VoxMark::PttCmdOff);
         rigPtt->ptt(newTx);
+    }
+    if (!newTx)
+    {
+        voxLogEndSummary_();
     }
 
     // reset level gauge
@@ -1795,6 +2139,7 @@ void MainFrame::togglePTT(void) {
         // g_tx governs when audio actually goes out during TX, so don't set to true until
         // after the delay occurs.
         g_tx.store(true, std::memory_order_release);
+        voxMark_(VoxMark::TxOn);
 
         // Start Time-Out Timer if enabled.
         if (wxGetApp().appConfiguration.rigControlConfiguration.totTimerEnabled &&
@@ -1837,6 +2182,7 @@ void MainFrame::togglePTT(void) {
 
     CallAfter([&]() {
         txChangeoverOccurring_ = false;
+        voxEndPhase_ = nullptr;
     });
 
     if (newTx && m_momentaryKeyReleasedDuringChangeover_)

@@ -50,6 +50,7 @@
 #include <wx/numformatter.h>
 
 #include <stdint.h>
+#include <climits>
 #include <future>
 #if defined(__x86_64__) || defined(_M_X64) || defined(__i386) || defined(_M_IX86)
 #include <cpuid.h>
@@ -126,6 +127,7 @@ enum {
         ID_TIMER_TOT_WARNING,   // Polls remaining TOT time to show warning
         ID_TIMER_PTT_KEY_POLL,  // Polls physical PTT key state after a forced TX stop
         ID_TIMER_AUDIO_DEVICE_MOVED, // Waits for the rest of a group of audio device moves
+        ID_TIMER_VOX,           // Experimental VOX: keys/unkeys as the mic level detector says
      };
 
 #define EXCHANGE_DATA_IN    0
@@ -419,6 +421,7 @@ class MainFrame : public TopFrame
         // TX stop, so a held key can't immediately restart TX -- see
         // m_pttKeyRequireRelease_ below.
         wxTimer                 m_pttKeyPollTimer;
+        wxTimer                 m_voxTimer;
 #endif
 
         // TOT warning state
@@ -442,6 +445,40 @@ class MainFrame : public TopFrame
         // checks this once the start completes and immediately stops TX
         // if it's set, instead of leaving the radio keyed indefinitely.
         bool                    m_momentaryKeyReleasedDuringChangeover_{false};
+
+        // Experimental VOX (see pipeline/Vox.h and OnVoxTimer()).
+        static constexpr int    VOX_POLL_MS = 5;
+        // The TX in progress (or ending) was started by VOX.
+        bool                    voxTxActive_{false};
+        // VOX has asked for that TX to end.
+        bool                    voxReleaseIssued_{false};
+        // Something else ended a TX VOX started (PTT button, TOT...): VOX
+        // waits for the operator to stop talking before it keys again.
+        bool                    voxLockout_{false};
+        uint32_t                voxSeenTriggers_{0};
+        uint32_t                voxSeenReleases_{0};
+        int64_t                 voxSeenFirstTxOutputNs_{0};
+        // A trigger that came while TX was ending, acted on once back on RX.
+        int64_t                 voxDeferredTriggerNs_{0};
+        int                     voxAppliedThreshold_{INT_MIN};
+        int                     voxAppliedHangMs_{-1};
+        int                     voxAppliedPreTriggerMs_{-1};
+
+        // Timeline of the current TX for measuring VOX (steady_clock ns).
+        enum class VoxMark
+        {
+            TriggerOnset, Trigger, TogglePttOn, PttCmdOn, TxOn, GateOpen, FirstModemOut,
+            Release, TogglePttOff, EndingTx, EooQueued, TxDrained, PttCmdOff, RxOn,
+            Count
+        };
+        int64_t                 voxTimeline_[(int)VoxMark::Count]{};
+        // Where togglePTT() is in ending TX, for logging re-triggers.
+        const char*             voxEndPhase_{nullptr};
+        int                     voxRetriggersDuringEnd_{0};
+        void                    voxMark_(VoxMark mark, int64_t ns = 0);
+        void                    voxLogStartSummary_();
+        void                    voxLogEndSummary_();
+        void                    applyVoxSettings_();
 
         // TOT beep state
         std::chrono::time_point<std::chrono::high_resolution_clock> m_totLastBeepTime_;
@@ -577,6 +614,7 @@ class MainFrame : public TopFrame
         void OnTOTTimer(wxTimerEvent& evt);
         void OnTOTWarningTimer(wxTimerEvent& evt);
         void OnPttKeyPollTimer(wxTimerEvent& evt);
+        void OnVoxTimer(wxTimerEvent& evt);
         void playTotBeep_();
         void stopTotBeep_();
         

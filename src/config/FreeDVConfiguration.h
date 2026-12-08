@@ -103,6 +103,13 @@ public:
     ConfigurationDataElement<bool> experimentalFeatures;
     ConfigurationDataElement<wxString> tabLayout;
 
+    // Experimental voice operated PTT (VOX) from the microphone; only used
+    // with experimentalFeatures on.
+    ConfigurationDataElement<bool> voxEnabled;
+    ConfigurationDataElement<int> voxThresholdDbfs;
+    ConfigurationDataElement<int> voxHangMs;
+    ConfigurationDataElement<int> voxPreTriggerMs;
+
     ConfigurationDataElement<bool> monitorVoiceKeyerAudio;
     ConfigurationDataElement<float> monitorVoiceKeyerAudioVol;
     ConfigurationDataElement<bool> monitorTxAudio;

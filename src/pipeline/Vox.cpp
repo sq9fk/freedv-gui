@@ -1,0 +1,351 @@
+//=========================================================================
+// Name:            Vox.cpp
+// Purpose:         Experimental voice operated PTT (VOX).
+//
+// License:
+//
+// All rights reserved.
+//
+// Redistribution and use in source and binary forms, with or without
+// modification, are permitted provided that the following conditions
+// are met:
+//
+// - Redistributions of source code must retain the above copyright
+// notice, this list of conditions and the following disclaimer.
+//
+// - Redistributions in binary form must reproduce the above copyright
+// notice, this list of conditions and the following disclaimer in the
+// documentation and/or other materials provided with the distribution.
+//
+// THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+// ``AS IS'' AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+// LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+// A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER
+// OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
+// EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
+// PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
+// PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
+// LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
+// NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+// SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+//
+//=========================================================================
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstring>
+
+#include "Vox.h"
+
+VoxEngine g_voxEngine;
+
+//-----------------------------------------------------------------------------
+// VoxDetector
+//-----------------------------------------------------------------------------
+
+VoxDetector::VoxDetector(int sampleRate)
+    : sampleRate_(sampleRate)
+    , windowSamples_(1)
+    , thresholdDbfs_(-40.0f)
+    , hangMs_(800)
+    , attackMs_(10)
+    , hangSamples_(1)
+    , attackWindows_(1)
+{
+    recalculate_();
+    reset();
+}
+
+void VoxDetector::setSampleRate(int sampleRate)
+{
+    sampleRate_ = std::max(sampleRate, 1000);
+    recalculate_();
+    reset();
+}
+
+void VoxDetector::configure(float thresholdDbfs, int hangMs, int attackMs)
+{
+    thresholdDbfs_ = std::clamp(thresholdDbfs, SILENCE_DBFS, 0.0f);
+    hangMs_ = std::max(hangMs, 0);
+    attackMs_ = std::max(attackMs, 0);
+    recalculate_();
+}
+
+void VoxDetector::recalculate_()
+{
+    windowSamples_ = std::max(1, sampleRate_ * WINDOW_MS / 1000);
+
+    // At least one window of hang, so that a release can only follow the
+    // window after the last one with speech in it.
+    hangSamples_ = std::max(windowSamples_, (int)((int64_t)hangMs_ * sampleRate_ / 1000));
+
+    attackWindows_ = std::max(1, (attackMs_ + WINDOW_MS - 1) / WINDOW_MS);
+}
+
+void VoxDetector::reset()
+{
+    active_ = false;
+    windowSumSquares_ = 0;
+    windowFill_ = 0;
+    loudWindowsInARow_ = 0;
+    candidateOnsetSample_ = 0;
+    samplesSinceSpeech_ = 0;
+    levelDbfs_ = SILENCE_DBFS;
+    samplesProcessed_ = 0;
+    triggerOnsetSample_ = -1;
+    releaseSample_ = -1;
+}
+
+VoxDetector::Event VoxDetector::process(const short* samples, size_t numSamples) FREEDV_NONBLOCKING
+{
+    Event lastEvent = Event::None;
+    for (size_t index = 0; index < numSamples; index++)
+    {
+        double sample = samples[index];
+        windowSumSquares_ += sample * sample;
+        windowFill_++;
+        samplesProcessed_++;
+
+        if (windowFill_ >= windowSamples_)
+        {
+            auto event = endWindow_();
+            if (event != Event::None)
+            {
+                lastEvent = event;
+            }
+        }
+    }
+    return lastEvent;
+}
+
+VoxDetector::Event VoxDetector::endWindow_() FREEDV_NONBLOCKING
+{
+    double meanSquare = windowSumSquares_ / windowFill_;
+    double rms = std::sqrt(meanSquare) / 32768.0;
+    levelDbfs_ = (rms > 0) ? std::max((float)(20.0 * std::log10(rms)), SILENCE_DBFS) : SILENCE_DBFS;
+
+    int64_t windowStart = samplesProcessed_ - windowFill_;
+    windowSumSquares_ = 0;
+    windowFill_ = 0;
+
+    if (!active_)
+    {
+        if (levelDbfs_ >= thresholdDbfs_)
+        {
+            if (loudWindowsInARow_ == 0)
+            {
+                candidateOnsetSample_ = windowStart;
+            }
+            loudWindowsInARow_++;
+
+            if (loudWindowsInARow_ >= attackWindows_)
+            {
+                active_ = true;
+                triggerOnsetSample_ = candidateOnsetSample_;
+                samplesSinceSpeech_ = 0;
+                loudWindowsInARow_ = 0;
+                return Event::Triggered;
+            }
+        }
+        else
+        {
+            loudWindowsInARow_ = 0;
+        }
+    }
+    else
+    {
+        if (levelDbfs_ >= thresholdDbfs_ - HYSTERESIS_DB)
+        {
+            // Still talking (or talking again during the hang time).
+            samplesSinceSpeech_ = 0;
+        }
+        else
+        {
+            samplesSinceSpeech_ += windowSamples_;
+            if (samplesSinceSpeech_ >= hangSamples_)
+            {
+                active_ = false;
+                releaseSample_ = samplesProcessed_;
+                loudWindowsInARow_ = 0;
+                return Event::Released;
+            }
+        }
+    }
+
+    return Event::None;
+}
+
+//-----------------------------------------------------------------------------
+// VoxEngine
+//-----------------------------------------------------------------------------
+
+VoxEngine::VoxEngine()
+    : enabled_(false)
+    , thresholdDbfs_(-40.0f)
+    , hangMs_(800)
+    , attackMs_(10)
+    , preTriggerMs_(100)
+    , configGeneration_(1)
+    , preTriggerArmed_(false)
+    , txInputGateRequested_(true)
+    , txInputStarts_(0)
+    , awaitingFirstTxOutput_(false)
+    , active_(false)
+    , levelDbfs_(VoxDetector::SILENCE_DBFS)
+    , triggerCount_(0)
+    , releaseCount_(0)
+    , lastTriggerNs_(0)
+    , lastOnsetNs_(0)
+    , lastReleaseNs_(0)
+    , lastGateOpenNs_(0)
+    , firstTxOutputNs_(0)
+    , lastPreRollMs_(0)
+    , lastTriggerLevelDbfs_(VoxDetector::SILENCE_DBFS)
+    , sampleRate_(48000)
+    , detector_(48000)
+    , appliedConfigGeneration_(0)
+    , ringCapacity_(0)
+    , ringWritten_(0)
+    , txInputGateOpen_(true)
+    , seenTxInputStarts_(0)
+    , wasEnabled_(false)
+    , triggerOnsetRingPos_(-1)
+{
+}
+
+void VoxEngine::prepare(int sampleRate)
+{
+    sampleRate_ = std::max(sampleRate, 1000);
+    detector_.setSampleRate(sampleRate_);
+    appliedConfigGeneration_ = 0;
+
+    ringCapacity_ = (int64_t)sampleRate_ * RING_SECONDS;
+    ring_ = std::make_unique<short[]>(ringCapacity_);
+    memset(ring_.get(), 0, ringCapacity_ * sizeof(short));
+    ringWritten_ = 0;
+    triggerOnsetRingPos_ = -1;
+    txInputGateOpen_ = false;
+    seenTxInputStarts_ = txInputStarts_.load(std::memory_order_acquire);
+    wasEnabled_ = false;
+
+    active_.store(false, std::memory_order_release);
+    levelDbfs_.store(VoxDetector::SILENCE_DBFS, std::memory_order_relaxed);
+    preTriggerArmed_.store(false, std::memory_order_release);
+}
+
+void VoxEngine::setEnabled(bool enabled)
+{
+    enabled_.store(enabled, std::memory_order_release);
+}
+
+void VoxEngine::configure(float thresholdDbfs, int hangMs, int preTriggerMs, int attackMs)
+{
+    thresholdDbfs_.store(thresholdDbfs, std::memory_order_relaxed);
+    hangMs_.store(hangMs, std::memory_order_relaxed);
+    attackMs_.store(attackMs, std::memory_order_relaxed);
+    preTriggerMs_.store(std::clamp(preTriggerMs, 0, MAX_PRE_TRIGGER_MS), std::memory_order_relaxed);
+    configGeneration_.fetch_add(1, std::memory_order_release);
+}
+
+int64_t VoxEngine::nowNs() FREEDV_NONBLOCKING
+{
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+void VoxEngine::processMic(const short* samples, size_t numSamples) FREEDV_NONBLOCKING
+{
+    if (!enabled_.load(std::memory_order_acquire) || ring_ == nullptr)
+    {
+        if (wasEnabled_)
+        {
+            wasEnabled_ = false;
+            detector_.reset();
+            active_.store(false, std::memory_order_release);
+            levelDbfs_.store(VoxDetector::SILENCE_DBFS, std::memory_order_relaxed);
+        }
+        return;
+    }
+
+    if (!wasEnabled_)
+    {
+        // Just enabled: start afresh. If TX is in progress, the next block
+        // goes to it via takeTxInput() as if TX had just started.
+        wasEnabled_ = true;
+        detector_.reset();
+        ringWritten_ = 0;
+        triggerOnsetRingPos_ = -1;
+        txInputGateOpen_ = false;
+    }
+
+    auto generation = configGeneration_.load(std::memory_order_acquire);
+    if (generation != appliedConfigGeneration_)
+    {
+        appliedConfigGeneration_ = generation;
+        detector_.configure(
+            thresholdDbfs_.load(std::memory_order_relaxed),
+            hangMs_.load(std::memory_order_relaxed),
+            attackMs_.load(std::memory_order_relaxed));
+    }
+
+    // Keep the audio, for the pre-trigger.
+    size_t toCopy = std::min((int64_t)numSamples, ringCapacity_);
+    const short* src = samples + (numSamples - toCopy);
+    int64_t pos = ringWritten_ + (int64_t)(numSamples - toCopy);
+    size_t copied = 0;
+    while (copied < toCopy)
+    {
+        int64_t index = pos % ringCapacity_;
+        size_t chunk = std::min((size_t)(ringCapacity_ - index), toCopy - copied);
+        memcpy(ring_.get() + index, src + copied, chunk * sizeof(short));
+        copied += chunk;
+        pos += chunk;
+    }
+    ringWritten_ += numSamples;
+
+    auto event = detector_.process(samples, numSamples);
+    levelDbfs_.store(detector_.levelDbfs(), std::memory_order_relaxed);
+
+    if (event == VoxDetector::Event::Triggered)
+    {
+        auto now = nowNs();
+
+        // The detector and the ring count the same samples since the
+        // detector was last reset.
+        triggerOnsetRingPos_ = detector_.triggerOnsetSample();
+        int64_t onsetAgoNs = (ringWritten_ - triggerOnsetRingPos_) * 1000000000LL / sampleRate_;
+
+        lastTriggerLevelDbfs_.store(detector_.levelDbfs(), std::memory_order_relaxed);
+        lastOnsetNs_.store(now - onsetAgoNs, std::memory_order_relaxed);
+        lastTriggerNs_.store(now, std::memory_order_relaxed);
+        active_.store(true, std::memory_order_release);
+        triggerCount_.fetch_add(1, std::memory_order_acq_rel);
+    }
+    else if (event == VoxDetector::Event::Released)
+    {
+        lastReleaseNs_.store(nowNs(), std::memory_order_relaxed);
+        active_.store(false, std::memory_order_release);
+        releaseCount_.fetch_add(1, std::memory_order_acq_rel);
+    }
+}
+
+void VoxEngine::setTxInputGate(bool open) FREEDV_NONBLOCKING
+{
+    txInputGateRequested_.store(open, std::memory_order_release);
+}
+
+void VoxEngine::txInputStarted() FREEDV_NONBLOCKING
+{
+    txInputStarts_.fetch_add(1, std::memory_order_acq_rel);
+    txInputGateRequested_.store(true, std::memory_order_release);
+}
+
+void VoxEngine::noteTxOutput() FREEDV_NONBLOCKING
+{
+    if (awaitingFirstTxOutput_.load(std::memory_order_acquire) &&
+        awaitingFirstTxOutput_.exchange(false, std::memory_order_acq_rel))
+    {
+        firstTxOutputNs_.store(nowNs(), std::memory_order_release);
+    }
+}

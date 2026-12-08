@@ -96,6 +96,11 @@ FreeDVConfiguration::FreeDVConfiguration()
     , experimentalFeatures("/ExperimentalFeatures", false)
     , tabLayout("/MainFrame/TabLayout", wxT(""))
 
+    , voxEnabled("/Experimental/Vox/Enabled", false)
+    , voxThresholdDbfs("/Experimental/Vox/ThresholdDbfs", -40)
+    , voxHangMs("/Experimental/Vox/HangMs", 800)
+    , voxPreTriggerMs("/Experimental/Vox/PreTriggerMs", 100)
+
     , monitorVoiceKeyerAudio("/Monitor/VoiceKeyerAudio", false)
     , monitorVoiceKeyerAudioVol("/Monitor/VoiceKeyerAudioVol", 0)
     , monitorTxAudio("/Monitor/TransmitAudio", false)
@@ -116,6 +121,9 @@ FreeDVConfiguration::FreeDVConfiguration()
     voiceKeyerRepeats.setLimits(0, 100);
     statsResetTimeSecs.setLimits(0, 86400);
     txRxDelayMilliseconds.setLimits(0, 10000);
+    voxThresholdDbfs.setLimits(-90, 0);
+    voxHangMs.setLimits(50, 10000);
+    voxPreTriggerMs.setLimits(0, 500);
 }
 
 void FreeDVConfiguration::load(wxConfigBase* config)
@@ -234,6 +242,11 @@ void FreeDVConfiguration::load(wxConfigBase* config)
     load_(config, experimentalFeatures);
     load_(config, tabLayout);
 
+    load_(config, voxEnabled);
+    load_(config, voxThresholdDbfs);
+    load_(config, voxHangMs);
+    load_(config, voxPreTriggerMs);
+
     load_(config, txRxDelayMilliseconds);
 
     load_(config, reportingUserMsgColWidth);
@@ -310,6 +323,11 @@ void FreeDVConfiguration::save(wxConfigBase* config)
     
     save_(config, experimentalFeatures);
     save_(config, tabLayout);
+
+    save_(config, voxEnabled);
+    save_(config, voxThresholdDbfs);
+    save_(config, voxHangMs);
+    save_(config, voxPreTriggerMs);
 
     save_(config, monitorVoiceKeyerAudio);
     save_(config, monitorTxAudio);
