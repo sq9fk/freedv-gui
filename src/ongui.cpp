@@ -1587,23 +1587,23 @@ void MainFrame::OnVoxTimer(wxTimerEvent&)
     // on RX and not triggered, say how loud the microphone got if it came
     // anywhere near the threshold.
     {
-        auto nowNs = VoxEngine::nowNanoseconds();
+        auto currentNs = VoxEngine::nowNanoseconds();
         if (tx || voxTxActive_ || g_voxEngine.active() || newTrigger || voxIdleSinceNs_ == 0)
         {
             g_voxEngine.takeIdleStats();
-            voxIdleSinceNs_ = nowNs;
+            voxIdleSinceNs_ = currentNs;
         }
-        else if (nowNs - voxIdleSinceNs_ >= VOX_IDLE_REPORT_MS * 1000000LL)
+        else if (currentNs - voxIdleSinceNs_ >= VOX_IDLE_REPORT_MS * 1000000LL)
         {
             auto stats = g_voxEngine.takeIdleStats();
             if (stats.peakDbfs >= (float)voxAppliedThreshold_ - VOX_NEAR_MISS_DB)
             {
                 log_info("VOX: not triggered in the last %.1f s: microphone peak %.1f dBFS (threshold %d dBFS), "
                          "%d window(s) of %d ms at or above the threshold, at most %d in a row (%d needed)",
-                    nsToMs(nowNs - voxIdleSinceNs_) / 1000.0, stats.peakDbfs, voxAppliedThreshold_,
+                    nsToMs(currentNs - voxIdleSinceNs_) / 1000.0, stats.peakDbfs, voxAppliedThreshold_,
                     stats.loudWindows, VoxDetector::WINDOW_MS, stats.longestLoudRun, g_voxEngine.attackWindows());
             }
-            voxIdleSinceNs_ = nowNs;
+            voxIdleSinceNs_ = currentNs;
         }
     }
 
