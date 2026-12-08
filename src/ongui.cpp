@@ -1496,11 +1496,10 @@ void MainFrame::voxLogEndSummary_()
 
     log_info(
         "VOX summary (unkeying, from %s): ->togglePTT %.1f ms, ->endingTx %.1f ms, ->EOO queued %.1f ms, ->TX drained %.1f ms, "
-        "->PTT off sent %.1f ms, ->back on RX %.1f ms; re-triggers while TX was ending: %d",
+        "->PTT off sent %.1f ms, ->back on RX %.1f ms",
         voxReleaseIssued_ ? "VOX release" : "PTT release",
         since(VoxMark::TogglePttOff), since(VoxMark::EndingTx), since(VoxMark::EooQueued),
-        since(VoxMark::TxDrained), since(VoxMark::PttCmdOff), since(VoxMark::RxOn),
-        voxRetriggersDuringEnd_);
+        since(VoxMark::TxDrained), since(VoxMark::PttCmdOff), since(VoxMark::RxOn));
 }
 
 void MainFrame::applyVoxSettings_()
@@ -1562,13 +1561,28 @@ void MainFrame::OnVoxTimer(wxTimerEvent&)
             nsToMs(g_voxEngine.lastTriggerNs() - g_voxEngine.lastOnsetNs()),
             nsToMs(VoxEngine::nowNs() - g_voxEngine.lastTriggerNs()));
 
-        if (txChangeoverOccurring_ && voxEndPhase_ != nullptr)
+        // While TX was ending, from togglePTT() (off) until the changeover
+        // was over? Worked out from the timestamps: this timer doesn't run
+        // while togglePTT() waits, so it may only see the trigger later.
+        int64_t triggerNs = g_voxEngine.lastTriggerNs();
+        int64_t endStartNs = voxTimeline_[(int)VoxMark::TogglePttOff];
+        bool endFinished = voxChangeoverEndNs_ > endStartNs;
+        if (endStartNs != 0 && triggerNs >= endStartNs && (!endFinished || triggerNs <= voxChangeoverEndNs_))
         {
-            voxRetriggersDuringEnd_++;
-            voxDeferredTriggerNs_ = g_voxEngine.lastTriggerNs();
-            log_info("VOX: re-triggered while TX is ending (%s, %.1f ms after togglePTT (off)); "
+            const char* phase = "before the end of over started";
+            auto reached = [&](VoxMark mark) {
+                return voxTimeline_[(int)mark] != 0 && triggerNs >= voxTimeline_[(int)mark];
+            };
+            if (reached(VoxMark::EndingTx)) phase = "end of over being encoded";
+            if (reached(VoxMark::EooQueued)) phase = "EOO queued, waiting for it to go out";
+            if (reached(VoxMark::TxDrained)) phase = "TX audio drained, waiting for the sound card's latency and the TX/RX delay";
+            if (reached(VoxMark::RxOn)) phase = "back on RX, finishing the changeover";
+
+            voxDeferredTriggerNs_ = triggerNs;
+            log_info("VOX: re-triggered while TX was ending (%s; %.1f ms after togglePTT (off), %.1f ms after VOX release); "
                      "the over can't be resumed, so a new one starts once back on RX",
-                voxEndPhase_, nsToMs(voxDeferredTriggerNs_ - voxTimeline_[(int)VoxMark::TogglePttOff]));
+                phase, nsToMs(triggerNs - endStartNs),
+                voxTimeline_[(int)VoxMark::Release] != 0 ? nsToMs(triggerNs - voxTimeline_[(int)VoxMark::Release]) : -1.0);
         }
     }
 
@@ -1624,7 +1638,6 @@ void MainFrame::OnVoxTimer(wxTimerEvent&)
     {
         voxTxActive_ = true;
         voxReleaseIssued_ = false;
-        voxRetriggersDuringEnd_ = 0;
         for (auto& ns : voxTimeline_)
         {
             ns = 0;
@@ -1796,7 +1809,6 @@ void MainFrame::togglePTT(void) {
         {
             voxTimeline_[mark] = 0;
         }
-        voxEndPhase_ = "before the end of over starts";
         voxMark_(VoxMark::TogglePttOff);
     }
     else
@@ -1808,7 +1820,6 @@ void MainFrame::togglePTT(void) {
                 ns = 0;
             }
         }
-        voxEndPhase_ = nullptr;
         voxMark_(VoxMark::TogglePttOn);
     }
 
@@ -1896,7 +1907,6 @@ void MainFrame::togglePTT(void) {
         g_eoo_enqueued.store(false, std::memory_order_release);
         endingTx.store(true, std::memory_order_release);
 
-        voxEndPhase_ = "end of over being encoded";
         voxMark_(VoxMark::EndingTx);
         auto beginTime = std::chrono::high_resolution_clock::now();
         while(true)
@@ -1919,7 +1929,6 @@ void MainFrame::togglePTT(void) {
             }
         }
 
-        voxEndPhase_ = "EOO queued, waiting for it to go out";
         // outfifo1 is kept close to full during TX and is sized to fit several EOO
         // blocks, so it can hold around a second of audio once the EOO is queued.
         // Wait for at least as long as it takes to play out everything in it rather
@@ -1936,7 +1945,6 @@ void MainFrame::togglePTT(void) {
             if (diff >= std::chrono::milliseconds(drainTimeoutMs) || (tmp != sample))
             {
                 log_info("All TX finished (diff = %d ms, fifo_empty = %d, sample = %d), going out of PTT", (int)std::chrono::duration_cast<std::chrono::milliseconds>(diff).count(), tmp, sample);
-                voxEndPhase_ = "TX audio drained, waiting for the sound card's latency and the TX/RX delay";
                 voxMark_(VoxMark::TxDrained);
                 break;
             }
@@ -2002,7 +2010,6 @@ void MainFrame::togglePTT(void) {
         
         g_tx.store(false, std::memory_order_release);
         endingTx.store(false, std::memory_order_release);
-        voxEndPhase_ = "back on RX, finishing the changeover";
         voxMark_(VoxMark::RxOn);
         
         auto pttInPortResume = snapshotPTTInSerialPort();
@@ -2183,9 +2190,12 @@ void MainFrame::togglePTT(void) {
     m_cboReportFrequency->Enable(!newTx);
     m_btnTogTune->Enable(!newTx);
 
-    CallAfter([&]() {
+    CallAfter([this, wasInTx]() {
         txChangeoverOccurring_ = false;
-        voxEndPhase_ = nullptr;
+        if (wasInTx)
+        {
+            voxChangeoverEndNs_ = VoxEngine::nowNs();
+        }
     });
 
     if (newTx && m_momentaryKeyReleasedDuringChangeover_)
