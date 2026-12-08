@@ -100,6 +100,17 @@ public:
     // Where (in samples since the last reset()) the last release happened.
     int64_t releaseSample() const { return releaseSample_; }
 
+    // What the microphone did while the detector wasn't triggered, since
+    // the last takeIdleStats(): for telling why speech didn't trigger it
+    // (too quiet, or too short for the attack time).
+    struct IdleStats
+    {
+        float peakDbfs = SILENCE_DBFS; // loudest window
+        int loudWindows = 0;           // windows at or above the threshold
+        int longestLoudRun = 0;        // most of them in a row
+    };
+    IdleStats takeIdleStats();
+
     int windowSamples() const { return windowSamples_; }
     int hangSamples() const { return hangSamples_; }
     int attackWindows() const { return attackWindows_; }
@@ -126,6 +137,7 @@ private:
     int64_t samplesProcessed_;
     int64_t triggerOnsetSample_;
     int64_t releaseSample_;
+    IdleStats idleStats_;
 
     void recalculate_();
     Event endWindow_() FREEDV_NONBLOCKING;
@@ -216,6 +228,13 @@ public:
     int lastPreRollMs() const { return lastPreRollMs_.load(std::memory_order_acquire); }
     float lastTriggerLevelDbfs() const { return lastTriggerLevelDbfs_.load(std::memory_order_acquire); }
 
+    // UI thread: the microphone's VoxDetector::IdleStats since the last
+    // call (diagnostics for speech that didn't trigger VOX).
+    VoxDetector::IdleStats takeIdleStats();
+
+    // Loud windows in a row needed to trigger.
+    int attackWindows() const;
+
     static int64_t nowNanoseconds() FREEDV_NONBLOCKING;
 
 private:
@@ -242,6 +261,9 @@ private:
     std::atomic<int64_t> firstTxOutputNs_;
     std::atomic<int> lastPreRollMs_;
     std::atomic<float> lastTriggerLevelDbfs_;
+    std::atomic<float> idlePeakDbfs_;
+    std::atomic<int> idleLoudWindows_;
+    std::atomic<int> idleLongestLoudRun_;
 
     // Audio thread only.
     int sampleRate_;

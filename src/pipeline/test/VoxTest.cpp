@@ -414,6 +414,45 @@ bool newTxIsSeenEvenIfTheGateNeverLookedClosed()
         harness.engine.lastPreRollMs() == 150;
 }
 
+bool idleStatsShowWhySpeechDidNotTrigger()
+{
+    auto detector = makeDetector(-30.0f, 500, 10);
+
+    // Too quiet: measured, but nothing at the threshold.
+    feed(detector, tone(-36.0f, 200));
+    auto quiet = detector.takeIdleStats();
+
+    // Loud, but each time for one window only (5 ms), less than the
+    // 10 ms attack time.
+    std::vector<short> blips;
+    for (int i = 0; i < 3; i++)
+    {
+        auto loud = tone(-20.0f, VoxDetector::WINDOW_MS);
+        auto gap = silence(50);
+        blips.insert(blips.end(), loud.begin(), loud.end());
+        blips.insert(blips.end(), gap.begin(), gap.end());
+    }
+    auto run = feed(detector, blips, WINDOW);
+    auto blipStats = detector.takeIdleStats();
+    auto empty = detector.takeIdleStats();
+
+    return std::fabs(quiet.peakDbfs - -36.0f) < 0.1f && quiet.loudWindows == 0 && quiet.longestLoudRun == 0 &&
+        run.triggers == 0 &&
+        std::fabs(blipStats.peakDbfs - -20.0f) < 0.1f && blipStats.loudWindows == 3 && blipStats.longestLoudRun == 1 &&
+        empty.peakDbfs == VoxDetector::SILENCE_DBFS && empty.loudWindows == 0 && empty.longestLoudRun == 0;
+}
+
+bool engineCollectsIdleStatsUntilTaken()
+{
+    EngineHarness harness;
+    for (int i = 0; i < 5; i++) harness.block(false);
+    auto stats = harness.engine.takeIdleStats();
+    auto again = harness.engine.takeIdleStats();
+    return stats.peakDbfs > VoxDetector::SILENCE_DBFS && stats.loudWindows == 0 &&
+        again.peakDbfs == VoxDetector::SILENCE_DBFS &&
+        harness.engine.attackWindows() == 2;
+}
+
 bool reportsTimestamps()
 {
     EngineHarness harness;
@@ -457,6 +496,8 @@ int main()
     executeTestCase("preRollIsLimited", preRollIsLimited);
     executeTestCase("gateClosesAgainAfterTx", gateClosesAgainAfterTx);
     executeTestCase("newTxIsSeenEvenIfTheGateNeverLookedClosed", newTxIsSeenEvenIfTheGateNeverLookedClosed);
+    executeTestCase("idleStatsShowWhySpeechDidNotTrigger", idleStatsShowWhySpeechDidNotTrigger);
+    executeTestCase("engineCollectsIdleStatsUntilTaken", engineCollectsIdleStatsUntilTaken);
     executeTestCase("reportsTimestamps", reportsTimestamps);
     return testResult();
 }

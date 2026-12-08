@@ -95,6 +95,14 @@ void VoxDetector::reset()
     samplesProcessed_ = 0;
     triggerOnsetSample_ = -1;
     releaseSample_ = -1;
+    idleStats_ = IdleStats();
+}
+
+VoxDetector::IdleStats VoxDetector::takeIdleStats()
+{
+    auto stats = idleStats_;
+    idleStats_ = IdleStats();
+    return stats;
 }
 
 VoxDetector::Event VoxDetector::process(const short* samples, size_t numSamples) FREEDV_NONBLOCKING
@@ -131,6 +139,7 @@ VoxDetector::Event VoxDetector::endWindow_() FREEDV_NONBLOCKING
 
     if (!active_)
     {
+        idleStats_.peakDbfs = std::max(idleStats_.peakDbfs, levelDbfs_);
         if (levelDbfs_ >= thresholdDbfs_)
         {
             if (loudWindowsInARow_ == 0)
@@ -138,6 +147,8 @@ VoxDetector::Event VoxDetector::endWindow_() FREEDV_NONBLOCKING
                 candidateOnsetSample_ = windowStart;
             }
             loudWindowsInARow_++;
+            idleStats_.loudWindows++;
+            idleStats_.longestLoudRun = std::max(idleStats_.longestLoudRun, loudWindowsInARow_);
 
             if (loudWindowsInARow_ >= attackWindows_)
             {
@@ -202,6 +213,9 @@ VoxEngine::VoxEngine()
     , firstTxOutputNs_(0)
     , lastPreRollMs_(0)
     , lastTriggerLevelDbfs_(VoxDetector::SILENCE_DBFS)
+    , idlePeakDbfs_(VoxDetector::SILENCE_DBFS)
+    , idleLoudWindows_(0)
+    , idleLongestLoudRun_(0)
     , sampleRate_(48000)
     , detector_(48000)
     , appliedConfigGeneration_(0)
@@ -307,6 +321,24 @@ void VoxEngine::processMic(const short* samples, size_t numSamples) FREEDV_NONBL
     auto event = detector_.process(samples, numSamples);
     levelDbfs_.store(detector_.levelDbfs(), std::memory_order_relaxed);
 
+    // Merge this block's idle statistics into what the UI thread hasn't
+    // taken yet.
+    auto idle = detector_.takeIdleStats();
+    float peak = idlePeakDbfs_.load(std::memory_order_relaxed);
+    while (idle.peakDbfs > peak &&
+        !idlePeakDbfs_.compare_exchange_weak(peak, idle.peakDbfs, std::memory_order_relaxed))
+    {
+    }
+    if (idle.loudWindows > 0)
+    {
+        idleLoudWindows_.fetch_add(idle.loudWindows, std::memory_order_relaxed);
+    }
+    int run = idleLongestLoudRun_.load(std::memory_order_relaxed);
+    while (idle.longestLoudRun > run &&
+        !idleLongestLoudRun_.compare_exchange_weak(run, idle.longestLoudRun, std::memory_order_relaxed))
+    {
+    }
+
     if (event == VoxDetector::Event::Triggered)
     {
         auto now = nowNanoseconds();
@@ -328,6 +360,21 @@ void VoxEngine::processMic(const short* samples, size_t numSamples) FREEDV_NONBL
         active_.store(false, std::memory_order_release);
         releaseCount_.fetch_add(1, std::memory_order_acq_rel);
     }
+}
+
+VoxDetector::IdleStats VoxEngine::takeIdleStats()
+{
+    VoxDetector::IdleStats stats;
+    stats.peakDbfs = idlePeakDbfs_.exchange(VoxDetector::SILENCE_DBFS, std::memory_order_relaxed);
+    stats.loudWindows = idleLoudWindows_.exchange(0, std::memory_order_relaxed);
+    stats.longestLoudRun = idleLongestLoudRun_.exchange(0, std::memory_order_relaxed);
+    return stats;
+}
+
+int VoxEngine::attackWindows() const
+{
+    int attackMs = attackMs_.load(std::memory_order_relaxed);
+    return std::max(1, (attackMs + VoxDetector::WINDOW_MS - 1) / VoxDetector::WINDOW_MS);
 }
 
 void VoxEngine::setTxInputGate(bool open) FREEDV_NONBLOCKING
