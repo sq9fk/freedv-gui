@@ -1,0 +1,462 @@
+#include <algorithm>
+#include <cmath>
+#include <initializer_list>
+#include <cstdlib>
+#include <vector>
+
+#include "../Vox.h"
+#include "../../test/UnitTestCommon.h"
+
+namespace {
+
+constexpr int SAMPLE_RATE = 48000;
+constexpr int WINDOW = SAMPLE_RATE * VoxDetector::WINDOW_MS / 1000;
+
+int msToSamples(int ms) { return SAMPLE_RATE * ms / 1000; }
+
+// A square wave of the given level in dBFS. Its RMS level is its amplitude,
+// so a window of it measures exactly that.
+std::vector<short> tone(float dbfs, int ms)
+{
+    short amplitude = (short)std::lround(32768.0 * std::pow(10.0, dbfs / 20.0));
+    std::vector<short> result(msToSamples(ms));
+    for (size_t index = 0; index < result.size(); index++)
+    {
+        result[index] = (index % 2) ? amplitude : (short)-amplitude;
+    }
+    return result;
+}
+
+std::vector<short> silence(int ms)
+{
+    return std::vector<short>(msToSamples(ms), 0);
+}
+
+struct Run
+{
+    int triggers = 0;
+    int releases = 0;
+};
+
+// Feeds the audio to the detector in blocks of the given size.
+Run feed(VoxDetector& detector, std::vector<short> const& audio, size_t blockSize = 480)
+{
+    Run run;
+    for (size_t pos = 0; pos < audio.size(); pos += blockSize)
+    {
+        size_t count = std::min(blockSize, audio.size() - pos);
+        auto event = detector.process(audio.data() + pos, count);
+        if (event == VoxDetector::Event::Triggered) run.triggers++;
+        if (event == VoxDetector::Event::Released) run.releases++;
+    }
+    return run;
+}
+
+VoxDetector makeDetector(float threshold = -30.0f, int hangMs = 500, int attackMs = 10)
+{
+    VoxDetector detector(SAMPLE_RATE);
+    detector.configure(threshold, hangMs, attackMs);
+    return detector;
+}
+
+bool silenceNeverTriggers()
+{
+    auto detector = makeDetector();
+    auto run = feed(detector, silence(2000));
+    return run.triggers == 0 && !detector.active() && detector.levelDbfs() == VoxDetector::SILENCE_DBFS;
+}
+
+bool belowThresholdDoesNotTrigger()
+{
+    auto detector = makeDetector(-30.0f);
+    auto run = feed(detector, tone(-36.0f, 2000));
+    return run.triggers == 0 && !detector.active() && std::fabs(detector.levelDbfs() - -36.0f) < 0.1f;
+}
+
+bool aboveThresholdTriggers()
+{
+    auto detector = makeDetector(-30.0f);
+    auto run = feed(detector, tone(-20.0f, 100));
+    return run.triggers == 1 && detector.active();
+}
+
+bool triggersAfterAttackTime()
+{
+    // 10 ms of attack is two 5 ms windows: a single loud window isn't
+    // enough, two in a row are.
+    auto detector = makeDetector(-30.0f, 500, 10);
+    auto audio = tone(-20.0f, 5);
+    auto quiet = silence(20);
+    audio.insert(audio.end(), quiet.begin(), quiet.end());
+    auto run = feed(detector, audio, 1);
+    if (run.triggers != 0 || detector.active())
+    {
+        std::cout << "[one window triggered] ";
+        return false;
+    }
+
+    auto loud = tone(-20.0f, 10);
+    run = feed(detector, loud, 1);
+    if (run.triggers != 1)
+    {
+        std::cout << "[two windows didn't trigger] ";
+        return false;
+    }
+
+    // Triggered at the end of the second window; the speech started at the
+    // first.
+    int64_t onset = msToSamples(25);
+    return detector.triggerOnsetSample() == onset && detector.samplesProcessed() == onset + 2 * WINDOW;
+}
+
+bool releasesAfterHangTime()
+{
+    constexpr int HANG_MS = 500;
+    auto detector = makeDetector(-30.0f, HANG_MS);
+    feed(detector, tone(-20.0f, 200));
+
+    // Not before the hang time...
+    auto run = feed(detector, silence(HANG_MS - VoxDetector::WINDOW_MS), 1);
+    if (run.releases != 0 || !detector.active())
+    {
+        std::cout << "[released early] ";
+        return false;
+    }
+
+    // ...but at it.
+    run = feed(detector, silence(VoxDetector::WINDOW_MS), 1);
+    return run.releases == 1 && !detector.active() &&
+        detector.releaseSample() == msToSamples(200 + HANG_MS);
+}
+
+bool speechDuringHangRestartsIt()
+{
+    // The operator pauses for less than the hang time: no release, and no
+    // second trigger either, as TX never stopped.
+    constexpr int HANG_MS = 500;
+    auto detector = makeDetector(-30.0f, HANG_MS);
+    feed(detector, tone(-20.0f, 200));
+    auto run = feed(detector, silence(400));
+    run.releases += feed(detector, tone(-20.0f, 100)).releases;
+    run.triggers += feed(detector, tone(-20.0f, 1)).triggers;
+    if (run.releases != 0 || run.triggers != 0 || !detector.active())
+    {
+        std::cout << "[pause within the hang time was not bridged] ";
+        return false;
+    }
+
+    // The hang time starts again from the end of the new speech.
+    run = feed(detector, silence(HANG_MS - 10), 1);
+    if (run.releases != 0)
+    {
+        std::cout << "[hang time not restarted] ";
+        return false;
+    }
+    run = feed(detector, silence(20), 1);
+    return run.releases == 1;
+}
+
+bool retriggersAfterRelease()
+{
+    // Speech, a pause longer than the hang time, more speech: two overs.
+    auto detector = makeDetector(-30.0f, 300);
+    auto first = feed(detector, tone(-20.0f, 200));
+    auto pause = feed(detector, silence(400));
+    auto second = feed(detector, tone(-20.0f, 200));
+    return first.triggers == 1 && pause.releases == 1 && second.triggers == 1 && detector.active() &&
+        detector.triggerOnsetSample() == msToSamples(600);
+}
+
+bool hysteresisHoldsQuieterSpeech()
+{
+    // Once triggered, speech a little under the threshold (within
+    // HYSTERESIS_DB) still counts; well under it doesn't.
+    auto detector = makeDetector(-30.0f, 300);
+    feed(detector, tone(-20.0f, 100));
+    auto run = feed(detector, tone(-30.0f - VoxDetector::HYSTERESIS_DB + 1.0f, 1000));
+    if (run.releases != 0 || !detector.active())
+    {
+        std::cout << "[speech within the hysteresis released] ";
+        return false;
+    }
+
+    run = feed(detector, tone(-30.0f - VoxDetector::HYSTERESIS_DB - 3.0f, 1000));
+    return run.releases == 1 && !detector.active();
+}
+
+bool resultDoesNotDependOnBlockSize()
+{
+    std::vector<short> audio = silence(103);
+    for (auto part : { tone(-20.0f, 157), silence(250), tone(-25.0f, 300), silence(900), tone(-15.0f, 80), silence(1000) })
+    {
+        audio.insert(audio.end(), part.begin(), part.end());
+    }
+
+    int64_t expectedOnset = -1;
+    int64_t expectedRelease = -1;
+    int expectedTriggers = -1;
+    for (size_t blockSize : std::initializer_list<size_t>{ 1, 37, 441, 480, 1024, 4800, 48000 })
+    {
+        auto detector = makeDetector(-30.0f, 600);
+        auto run = feed(detector, audio, blockSize);
+        if (expectedTriggers == -1)
+        {
+            expectedOnset = detector.triggerOnsetSample();
+            expectedRelease = detector.releaseSample();
+            expectedTriggers = run.triggers;
+        }
+        else if (detector.triggerOnsetSample() != expectedOnset || detector.releaseSample() != expectedRelease)
+        {
+            std::cout << "[block size " << blockSize << " gave a different result] ";
+            return false;
+        }
+    }
+
+    // Two overs: the pause of 250 ms is bridged by the 600 ms hang, the one
+    // of 900 ms isn't. (Event counts per block can merge, so positions are
+    // what's compared above.)
+    return expectedOnset == msToSamples(103 + 157 + 250 + 300 + 900) &&
+        expectedRelease == msToSamples(103 + 157 + 250 + 300 + 900 + 80 + 600);
+}
+
+//-----------------------------------------------------------------------------
+// VoxEngine: what goes to the TX pipeline.
+//-----------------------------------------------------------------------------
+
+// Audio whose samples say where they are, loud or quiet, so what comes out
+// of the engine can be checked sample by sample.
+short numbered(int64_t index, bool loud)
+{
+    int magnitude = loud ? 8000 + (int)(index % 1000) : 1 + (int)(index % 50);
+    return (short)((index % 2) ? magnitude : -magnitude);
+}
+
+// What the engine sent to the TX pipeline. Written to like infifo2 is,
+// without allocating (takeTxInput() is real-time code).
+struct SentAudio
+{
+    std::vector<short> samples = std::vector<short>(10 * SAMPLE_RATE);
+    size_t count = 0;
+
+    size_t size() const { return count; }
+    bool empty() const { return count == 0; }
+    short operator[](size_t index) const { return samples[index]; }
+};
+
+struct EngineHarness
+{
+    VoxEngine engine;
+    int64_t position = 0;
+    SentAudio sentToTx;
+
+    explicit EngineHarness(int preTriggerMs = 100, bool enable = true)
+    {
+        engine.prepare(SAMPLE_RATE);
+        engine.configure(-30.0f, 300, preTriggerMs, 10);
+        engine.setEnabled(enable);
+    }
+
+    // Returns false if the engine left the block to the caller.
+    bool block(bool loud, int samples = 480)
+    {
+        std::vector<short> audio(samples);
+        for (auto& sample : audio)
+        {
+            sample = numbered(position++, loud);
+        }
+        engine.processMic(audio.data(), audio.size());
+        return engine.takeTxInput(audio.data(), audio.size(), [&](const short* data, size_t count) FREEDV_NONBLOCKING {
+            size_t room = sentToTx.samples.size() - sentToTx.count;
+            count = std::min(count, room);
+            std::copy(data, data + count, sentToTx.samples.data() + sentToTx.count);
+            sentToTx.count += count;
+        });
+    }
+
+    bool sentIsNumberedFrom(int64_t start, bool loudFrom, int64_t loudStart)
+    {
+        for (size_t index = 0; index < sentToTx.size(); index++)
+        {
+            int64_t sampleIndex = start + (int64_t)index;
+            short expected = numbered(sampleIndex, loudFrom && sampleIndex >= loudStart);
+            if (sentToTx[index] != expected)
+            {
+                std::cout << "[sample " << index << " is " << sentToTx[index] << ", expected " << expected << "] ";
+                return false;
+            }
+        }
+        return true;
+    }
+};
+
+bool disabledLeavesTxInputAlone()
+{
+    EngineHarness harness(100, false);
+    harness.engine.setTxInputGate(false);
+    return !harness.block(true) && !harness.engine.active() && harness.engine.triggerCount() == 0;
+}
+
+bool nothingGoesToTxWhileReceiving()
+{
+    EngineHarness harness;
+    harness.engine.setTxInputGate(false);
+    for (int i = 0; i < 100; i++)
+    {
+        if (!harness.block(i >= 50)) return false;
+    }
+    return harness.sentToTx.empty() && harness.engine.active() && harness.engine.triggerCount() == 1;
+}
+
+bool txStartSendsAudioFromBeforeTheTrigger()
+{
+    constexpr int PRE_TRIGGER_MS = 100;
+    EngineHarness harness(PRE_TRIGGER_MS);
+    harness.engine.setTxInputGate(false);
+
+    // A second of quiet, then speech, then the time it takes to key up.
+    for (int i = 0; i < 100; i++) harness.block(false);
+    int64_t speechStart = harness.position;
+    for (int i = 0; i < 2; i++) harness.block(true);
+    if (harness.engine.triggerCount() != 1)
+    {
+        std::cout << "[didn't trigger] ";
+        return false;
+    }
+    for (int i = 0; i < 6; i++) harness.block(true);
+
+    // VOX keys and TX starts.
+    harness.engine.armPreTrigger(true);
+    harness.engine.txInputStarted();
+    harness.block(true);
+
+    // Everything from the pre-trigger time before the speech started.
+    int64_t expectedStart = speechStart - msToSamples(PRE_TRIGGER_MS);
+    if ((int64_t)harness.sentToTx.size() != harness.position - expectedStart)
+    {
+        std::cout << "[sent " << harness.sentToTx.size() << " samples, expected " << (harness.position - expectedStart) << "] ";
+        return false;
+    }
+    if (harness.engine.lastPreRollMs() != (int)((harness.position - 480 - expectedStart) * 1000 / SAMPLE_RATE))
+    {
+        std::cout << "[pre-roll reported as " << harness.engine.lastPreRollMs() << " ms] ";
+        return false;
+    }
+
+    // After that, block by block, with nothing missing in between.
+    for (int i = 0; i < 10; i++) harness.block(true);
+    return harness.sentIsNumberedFrom(expectedStart, true, speechStart) &&
+        (int64_t)harness.sentToTx.size() == harness.position - expectedStart;
+}
+
+bool txStartedOtherwiseSendsOnlyNewAudio()
+{
+    // PTT button with VOX enabled: nothing from before.
+    EngineHarness harness;
+    harness.engine.setTxInputGate(false);
+    for (int i = 0; i < 20; i++) harness.block(false);
+    int64_t txStart = harness.position;
+    harness.engine.setTxInputGate(true);
+    for (int i = 0; i < 5; i++) harness.block(false);
+    return harness.sentIsNumberedFrom(txStart, false, 0) &&
+        (int64_t)harness.sentToTx.size() == harness.position - txStart &&
+        harness.engine.lastPreRollMs() == 0;
+}
+
+bool preRollIsLimited()
+{
+    // A trigger long before TX starts (e.g. while the previous over was
+    // ending) doesn't delay the new over by more than MAX_PRE_ROLL_MS.
+    EngineHarness harness(VoxEngine::MAX_PRE_TRIGGER_MS);
+    harness.engine.setTxInputGate(false);
+    for (int i = 0; i < 10; i++) harness.block(false);
+    for (int i = 0; i < 150; i++) harness.block(true); // 1.5 s of speech
+    harness.engine.armPreTrigger(true);
+    harness.engine.setTxInputGate(true);
+    harness.block(true);
+
+    int64_t maxPreRoll = msToSamples(VoxEngine::MAX_PRE_ROLL_MS);
+    return (int64_t)harness.sentToTx.size() == maxPreRoll + 480 &&
+        harness.engine.lastPreRollMs() == VoxEngine::MAX_PRE_ROLL_MS &&
+        harness.sentIsNumberedFrom(harness.position - 480 - maxPreRoll, true, 0);
+}
+
+bool gateClosesAgainAfterTx()
+{
+    EngineHarness harness;
+    harness.engine.setTxInputGate(true);
+    for (int i = 0; i < 5; i++) harness.block(true);
+    auto sentDuringTx = harness.sentToTx.size();
+    harness.engine.setTxInputGate(false);
+    for (int i = 0; i < 5; i++) harness.block(true);
+    return sentDuringTx == 5 * 480 && harness.sentToTx.size() == sentDuringTx;
+}
+
+bool newTxIsSeenEvenIfTheGateNeverLookedClosed()
+{
+    // One TX ends and the next starts before the audio thread runs again
+    // (e.g. a re-trigger while the previous over was ending): the second
+    // TX still gets its pre-trigger audio.
+    EngineHarness harness;
+    harness.engine.txInputStarted();
+    for (int i = 0; i < 5; i++) harness.block(false);
+    for (int i = 0; i < 10; i++) harness.block(true);
+    auto sentInFirstTx = harness.sentToTx.size();
+
+    harness.engine.setTxInputGate(false);
+    harness.engine.armPreTrigger(true);
+    harness.engine.txInputStarted();
+    harness.block(true);
+
+    // The trigger came at block 5 (onset at its start); 100 ms before that
+    // is block -5, i.e. the start of the ring.
+    return sentInFirstTx == 15 * 480 &&
+        harness.sentToTx.size() == sentInFirstTx + 16 * 480 &&
+        harness.engine.lastPreRollMs() == 150;
+}
+
+bool reportsTimestamps()
+{
+    EngineHarness harness;
+    harness.engine.setTxInputGate(false);
+    auto before = VoxEngine::nowNs();
+    for (int i = 0; i < 5; i++) harness.block(true);
+    for (int i = 0; i < 40; i++) harness.block(false);
+    harness.engine.armPreTrigger(true);
+    harness.engine.setTxInputGate(true);
+    harness.block(false);
+    harness.engine.noteTxOutput();
+    auto firstOut = harness.engine.firstTxOutputNs();
+    harness.engine.noteTxOutput(); // only the first one counts
+    auto after = VoxEngine::nowNs();
+
+    auto& e = harness.engine;
+    return e.triggerCount() == 1 && e.releaseCount() == 1 &&
+        e.lastOnsetNs() <= e.lastTriggerNs() &&
+        e.lastTriggerNs() >= before && e.lastTriggerNs() <= e.lastReleaseNs() &&
+        e.lastReleaseNs() <= e.lastGateOpenNs() && e.lastGateOpenNs() <= firstOut &&
+        e.firstTxOutputNs() == firstOut && firstOut <= after;
+}
+
+}
+
+int main()
+{
+    executeTestCase("silenceNeverTriggers", silenceNeverTriggers);
+    executeTestCase("belowThresholdDoesNotTrigger", belowThresholdDoesNotTrigger);
+    executeTestCase("aboveThresholdTriggers", aboveThresholdTriggers);
+    executeTestCase("triggersAfterAttackTime", triggersAfterAttackTime);
+    executeTestCase("releasesAfterHangTime", releasesAfterHangTime);
+    executeTestCase("speechDuringHangRestartsIt", speechDuringHangRestartsIt);
+    executeTestCase("retriggersAfterRelease", retriggersAfterRelease);
+    executeTestCase("hysteresisHoldsQuieterSpeech", hysteresisHoldsQuieterSpeech);
+    executeTestCase("resultDoesNotDependOnBlockSize", resultDoesNotDependOnBlockSize);
+    executeTestCase("disabledLeavesTxInputAlone", disabledLeavesTxInputAlone);
+    executeTestCase("nothingGoesToTxWhileReceiving", nothingGoesToTxWhileReceiving);
+    executeTestCase("txStartSendsAudioFromBeforeTheTrigger", txStartSendsAudioFromBeforeTheTrigger);
+    executeTestCase("txStartedOtherwiseSendsOnlyNewAudio", txStartedOtherwiseSendsOnlyNewAudio);
+    executeTestCase("preRollIsLimited", preRollIsLimited);
+    executeTestCase("gateClosesAgainAfterTx", gateClosesAgainAfterTx);
+    executeTestCase("newTxIsSeenEvenIfTheGateNeverLookedClosed", newTxIsSeenEvenIfTheGateNeverLookedClosed);
+    executeTestCase("reportsTimestamps", reportsTimestamps);
+    return testResult();
+}

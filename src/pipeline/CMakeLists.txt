@@ -7,6 +7,7 @@ add_library(fdv_audio_pipeline_extra STATIC
     RecordStep.cpp
     ResamplePlotStep.cpp
     TxRxThread.cpp
+    Vox.cpp
 
     # For waterfall view
     modem_stats.c
@@ -39,6 +40,7 @@ DefinePipelineUnitTest(MixStepTest)
 DefinePipelineUnitTest(PlaybackStepTest)
 DefinePipelineUnitTest(RecordStepTest)
 DefinePipelineUnitTest(ResetAfterGapStepTest)
+DefinePipelineUnitTest(VoxTest)
 
 DefinePipelineUnitTest(EqualizerStepTest)
 target_sources(EqualizerStepTest PRIVATE ../eq_design.cpp ../sox_biquad.c)
