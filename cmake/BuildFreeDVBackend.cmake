@@ -3,7 +3,9 @@ include(FetchContent)
 FetchContent_Declare(
     freedv_backend
     GIT_REPOSITORY https://github.com/freedv/freedv-backend
-    GIT_TAG v2.0-dev
+    # Fork-only, temporary: v2.0-dev after 2d47a7d8 turns on format checks for
+    # the log functions, and v3.0-dev doesn't build with them yet.
+    GIT_TAG 2d47a7d883363d29c015600291a7ce1dd06208a8
 )
 
 FetchContent_MakeAvailable(freedv_backend)
