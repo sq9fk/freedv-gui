@@ -69,6 +69,7 @@ static void waitWhileTestAgentHoldsOnOff_()
 #endif // defined(ENABLE_TEST_AGENT)
 #include "audio/AudioEngineFactory.h"
 #include "pipeline/TxRxThread.h"
+#include "pipeline/Vox.h"
 #include "reporting/pskreporter.h"
 #include "reporting/FreeDVReporter.h"
 #include "reporting/CsvReporter.h"
@@ -1630,6 +1631,11 @@ MainFrame::MainFrame(wxWindow *parent) : TopFrame(parent, wxID_ANY, wxT("FreeDV 
 
     m_pttKeyPollTimer.SetOwner(this, ID_TIMER_PTT_KEY_POLL);
     Bind(wxEVT_TIMER, &MainFrame::OnPttKeyPollTimer, this, ID_TIMER_PTT_KEY_POLL);
+
+    // Experimental VOX: acts on what the microphone's audio thread decided.
+    m_voxTimer.SetOwner(this, ID_TIMER_VOX);
+    Bind(wxEVT_TIMER, &MainFrame::OnVoxTimer, this, ID_TIMER_VOX);
+    m_voxTimer.Start(VOX_POLL_MS, wxTIMER_CONTINUOUS);
 #endif
     
     // Create voice keyer popup menu.
@@ -4146,6 +4152,10 @@ void MainFrame::startRxStream()
                 }, nullptr);
                 
                 txInSoundDevice->setOnAudioError(errorCallback, this);                
+
+                // Before the microphone's audio starts arriving.
+                g_voxEngine.prepare(txInSoundDevice->getSampleRate());
+
                 txInSoundDevice->start();
             }
 
@@ -4870,16 +4880,43 @@ void MainFrame::OnTxInAudioData_(IAudioDevice& dev, void* data, size_t size, voi
     short* audioData = static_cast<short*>(data);
     short* tmpInput = cbData->tmpReadTxBuffer_.get();
 
+    auto numChannels = dev.getNumChannels();
+    for(size_t i = 0; i < size; i++, audioData += numChannels)
+    {
+        tmpInput[i] = audioData[0];
+    }
+
+    // Experimental VOX listens to the microphone all the time, including
+    // while TX is ending, so that it can tell when the operator starts
+    // talking again during the end of an over.
+    bool modemRunning = isModemRunning.load(std::memory_order_acquire);
+    if (modemRunning)
+    {
+        g_voxEngine.processMic(tmpInput, size);
+    }
+
     if (!endingTx.load(std::memory_order_acquire)) 
     {
-        auto numChannels = dev.getNumChannels();
-        for(size_t i = 0; i < size; i++, audioData += numChannels)
+        if (modemRunning)
         {
-            tmpInput[i] = audioData[0];
-        }
-        if (isModemRunning.load(std::memory_order_acquire) && cbData->infifo2->write(tmpInput, size)) 
-        {
-            g_infifo2_full.fetch_add(1, std::memory_order_relaxed);
+            // With VOX enabled, it decides what goes to the TX pipeline:
+            // nothing while receiving, and the audio from shortly before
+            // the trigger when a TX it started begins.
+            bool overflowed = false;
+            auto writeToTxPipeline = [&](const short* samples, size_t count) FREEDV_NONBLOCKING {
+                if (cbData->infifo2->write(const_cast<short*>(samples), (int)count))
+                {
+                    overflowed = true;
+                }
+            };
+            if (!g_voxEngine.takeTxInput(tmpInput, size, writeToTxPipeline))
+            {
+                writeToTxPipeline(tmpInput, size);
+            }
+            if (overflowed)
+            {
+                g_infifo2_full.fetch_add(1, std::memory_order_relaxed);
+            }
         }
 
         // Separate copy for the TX level meter (see g_levelMeterTxRawFifo).
@@ -4911,6 +4948,11 @@ void MainFrame::OnTxOutAudioData_(IAudioDevice& dev, void* data, size_t size, vo
             // into tmpOutput, so fall back to silence below instead of
             // replaying stale samples from the previous callback.
             toRead = 0;
+        }
+        else if (toRead >= size && !isTuning && g_tx.load(std::memory_order_acquire))
+        {
+            // For the experimental VOX's timing: modem audio is going out.
+            g_voxEngine.noteTxOutput();
         }
 
         auto numChannels = dev.getNumChannels();

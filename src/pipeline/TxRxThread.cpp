@@ -62,6 +62,7 @@ using namespace std::chrono_literals;
 #include "MuteStep.h"
 #include "LinkStep.h"
 #include "BeepStep.h"
+#include "Vox.h"
 #include "MixStep.h"
 
 #include "util/DiagnosticCsvLogger.h"
@@ -841,9 +842,14 @@ void TxRxThread::txProcessing_(IRealtimeHelper* helper) FREEDV_NONBLOCKING
             reachedMinimumTxInput_ = false;
             coveredInputSamples_ = 0;
 
+            // Now that infifo2 is empty, let the microphone audio in again
+            // if the experimental VOX was holding it back (see Vox.h).
+            g_voxEngine.txInputStarted();
+
             // return out and begin processing on the next loop
             return;
         }
+        g_voxEngine.setTxInputGate(true);
 
         // This while loop locks the modulator to the sample rate of
         // the input sound card.  We want to make sure that modulator samples
@@ -1055,6 +1061,9 @@ void TxRxThread::txProcessing_(IRealtimeHelper* helper) FREEDV_NONBLOCKING
 
         // Defer reset until next time we go into TX.
         deferReset_ = true;
+
+        // Nothing takes microphone audio until then.
+        g_voxEngine.setTxInputGate(false);
     }
 }
 
