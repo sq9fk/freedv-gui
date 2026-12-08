@@ -457,9 +457,8 @@ class MainFrame : public TopFrame
             Count
         };
         int64_t                 voxTimeline_[(int)VoxMark::Count]{};
-        // Where togglePTT() is in ending TX, for logging re-triggers.
-        const char*             voxEndPhase_{nullptr};
-        int                     voxRetriggersDuringEnd_{0};
+        // When togglePTT() last finished changing over from TX to RX.
+        int64_t                 voxChangeoverEndNs_{0};
         void                    voxMark_(VoxMark mark, int64_t ns = 0);
         void                    voxLogStartSummary_();
         void                    voxLogEndSummary_();
