@@ -579,6 +579,33 @@ OptionsDlg::OptionsDlg(wxWindow* parent, wxWindowID id, const wxString& title, c
 
     m_ckboxTOTTimerEnabled->Connect(wxEVT_CHECKBOX, wxCommandEventHandler(OptionsDlg::OnTOTTimerEnable), NULL, this);
 
+    // Experimental: keys the radio when the microphone level goes over the
+    // threshold. Only available with experimental features enabled.
+    wxSizer* voxSizer = new wxBoxSizer(wxHORIZONTAL);
+
+    m_ckboxVoxEnabled = new wxCheckBox(sb_ptt, wxID_ANY, _("VOX (experimental):"), wxDefaultPosition, wxDefaultSize, wxCHK_2STATE);
+    m_ckboxVoxEnabled->SetToolTip(_("Transmit while the microphone level is above the threshold. Requires experimental features (Debugging tab)."));
+    voxSizer->Add(m_ckboxVoxEnabled, 0, static_cast<int>(wxALL) | wxALIGN_CENTER_VERTICAL, 5);
+
+    m_spinVoxThresholdDbfs = new wxSpinCtrl(sb_ptt, wxID_ANY, wxEmptyString, wxDefaultPosition, wxSize(80, -1), wxSP_ARROW_KEYS, -90, 0, -40);
+    m_spinVoxThresholdDbfs->SetToolTip(_("Microphone level (before the mic gain and filters) that starts transmitting."));
+    voxSizer->Add(m_spinVoxThresholdDbfs, 0, static_cast<int>(wxALL) | wxALIGN_CENTER_VERTICAL, 5);
+    voxSizer->Add(new wxStaticText(sb_ptt, wxID_ANY, _("dBFS, hang")), 0, static_cast<int>(wxALL) | wxALIGN_CENTER_VERTICAL, 5);
+
+    m_spinVoxHangMs = new wxSpinCtrl(sb_ptt, wxID_ANY, wxEmptyString, wxDefaultPosition, wxSize(90, -1), wxSP_ARROW_KEYS, 50, 10000, 800);
+    m_spinVoxHangMs->SetToolTip(_("How long the microphone has to stay below the threshold before transmitting stops."));
+    voxSizer->Add(m_spinVoxHangMs, 0, static_cast<int>(wxALL) | wxALIGN_CENTER_VERTICAL, 5);
+    voxSizer->Add(new wxStaticText(sb_ptt, wxID_ANY, _("ms, pre-trigger")), 0, static_cast<int>(wxALL) | wxALIGN_CENTER_VERTICAL, 5);
+
+    m_spinVoxPreTriggerMs = new wxSpinCtrl(sb_ptt, wxID_ANY, wxEmptyString, wxDefaultPosition, wxSize(80, -1), wxSP_ARROW_KEYS, 0, 500, 100);
+    m_spinVoxPreTriggerMs->SetToolTip(_("How much of the audio from before the trigger is transmitted, so that the first syllable isn't lost."));
+    voxSizer->Add(m_spinVoxPreTriggerMs, 0, static_cast<int>(wxALL) | wxALIGN_CENTER_VERTICAL, 5);
+    voxSizer->Add(new wxStaticText(sb_ptt, wxID_ANY, _("ms")), 0, static_cast<int>(wxALL) | wxALIGN_CENTER_VERTICAL, 5);
+
+    sbSizer_ptt->Add(voxSizer, 0, static_cast<int>(wxALL), 0);
+
+    m_ckboxVoxEnabled->Connect(wxEVT_CHECKBOX, wxCommandEventHandler(OptionsDlg::OnVoxEnableOrExperimental), NULL, this);
+
     sizerRigControl->Add(sbSizer_ptt,0, static_cast<int>(wxALL) | static_cast<int>(wxEXPAND), 5);
     
     wxStaticBoxSizer* sbSizer_hamlib;
@@ -1071,6 +1098,7 @@ OptionsDlg::OptionsDlg(wxWindow* parent, wxWindowID id, const wxString& title, c
     
     m_experimentalFeatures = new wxCheckBox(sb_fifo2, wxID_ANY, _("Enable Experimental Features"), wxDefaultPosition, wxDefaultSize, wxCHK_2STATE);
     sbDebugOptionsSizer2->Add(m_experimentalFeatures, 0, static_cast<int>(wxALL) | wxALIGN_LEFT, 5);   
+    m_experimentalFeatures->Connect(wxEVT_CHECKBOX, wxCommandEventHandler(OptionsDlg::OnVoxEnableOrExperimental), NULL, this);
 
     sbSizer_fifo2->Add(sbDebugOptionsSizer, 0, static_cast<int>(wxALL) | static_cast<int>(wxEXPAND) | 0);
     sbSizer_fifo2->Add(sbDebugOptionsSizer2, 0, static_cast<int>(wxALL) | static_cast<int>(wxEXPAND) | 0);
@@ -1228,6 +1256,10 @@ OptionsDlg::OptionsDlg(wxWindow* parent, wxWindowID id, const wxString& title, c
     m_ckboxFrequencyEntryAsKHz->SetName("settings.ckboxFrequencyEntryAsKHz");
     m_ckboxTOTTimerEnabled->SetName("settings.ckboxTOTTimerEnabled");
     m_txtTOTTimerSecs->SetName("settings.txtTOTTimerSecs");
+    m_ckboxVoxEnabled->SetName("settings.ckboxVoxEnabled");
+    m_spinVoxThresholdDbfs->SetName("settings.spinVoxThresholdDbfs");
+    m_spinVoxHangMs->SetName("settings.spinVoxHangMs");
+    m_spinVoxPreTriggerMs->SetName("settings.spinVoxPreTriggerMs");
     m_waterfallColorScheme1->SetName("settings.waterfallColorScheme1");
     m_waterfallColorScheme2->SetName("settings.waterfallColorScheme2");
     m_waterfallColorScheme3->SetName("settings.waterfallColorScheme3");
@@ -1621,6 +1653,12 @@ void OptionsDlg::ExchangeData(int inout, bool storePersistent)
 
         m_experimentalFeatures->SetValue(editedConfig_.experimentalFeatures);
 
+        m_ckboxVoxEnabled->SetValue(editedConfig_.voxEnabled);
+        m_spinVoxThresholdDbfs->SetValue(editedConfig_.voxThresholdDbfs);
+        m_spinVoxHangMs->SetValue(editedConfig_.voxHangMs);
+        m_spinVoxPreTriggerMs->SetValue(editedConfig_.voxPreTriggerMs);
+        updateVoxControls_();
+
         m_ckboxAutoStartOnLaunch->SetValue(editedConfig_.autoStartOnLaunch);
 
 #ifdef __WXMSW__
@@ -1865,6 +1903,11 @@ void OptionsDlg::ExchangeData(int inout, bool storePersistent)
 #endif
 
         editedConfig_.experimentalFeatures = m_experimentalFeatures->GetValue();
+
+        editedConfig_.voxEnabled = m_ckboxVoxEnabled->GetValue();
+        editedConfig_.voxThresholdDbfs = m_spinVoxThresholdDbfs->GetValue();
+        editedConfig_.voxHangMs = m_spinVoxHangMs->GetValue();
+        editedConfig_.voxPreTriggerMs = m_spinVoxPreTriggerMs->GetValue();
 
         // General reporting config
         editedConfig_.reportingConfiguration.reportingEnabled = m_ckboxReportingEnable->GetValue();
@@ -2403,6 +2446,23 @@ void OptionsDlg::OnEnableSpacebarForPTT(wxCommandEvent&)
     m_btnSetPTTKey->Enable(enabled);
     if (!enabled)
         exitPTTCaptureMode_(false);
+}
+
+void OptionsDlg::OnVoxEnableOrExperimental(wxCommandEvent& event)
+{
+    updateVoxControls_();
+    event.Skip();
+}
+
+void OptionsDlg::updateVoxControls_()
+{
+    bool experimental = m_experimentalFeatures->GetValue();
+    m_ckboxVoxEnabled->Enable(experimental);
+
+    bool vox = experimental && m_ckboxVoxEnabled->GetValue();
+    m_spinVoxThresholdDbfs->Enable(vox);
+    m_spinVoxHangMs->Enable(vox);
+    m_spinVoxPreTriggerMs->Enable(vox);
 }
 
 void OptionsDlg::OnTOTTimerEnable(wxCommandEvent&)
