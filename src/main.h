@@ -370,6 +370,7 @@ class MainFrame : public TopFrame
 #if defined(WIN32)
         void                    OpenOmniRig();
 #endif // defined(WIN32)
+        void                    OpenTciRig();
         void                    OpenSerialPort(void);
         void                    OpenPTTInPort(void);
         void                    ClosePTTInPort(void);
@@ -772,6 +773,7 @@ class MainFrame : public TopFrame
         bool applyingSettings_ = false;
 
         void onSettingsChanged_(uint32_t effects);
+        void updateTciAudioServer_();
 
         // Updates the running audio's copies of settings it keeps (see
         // ConfigChange::UPDATES_RUNNING_AUDIO), unless it's being started,
@@ -854,6 +856,7 @@ class MainFrame : public TopFrame
 #if defined(WIN32)
                 || rigControlConfig.useOmniRig
 #endif // defined(WIN32)
+                || rigControlConfig.useTci
                 ) && (rigControlConfig.hamlibEnableFreqModeChanges || rigControlConfig.hamlibEnableFreqChangesOnly));
 #else
             return true;
