@@ -649,7 +649,7 @@ void MainFrame::onRigPttChange_(bool pttState)
         int64_t sentNs = voxPttCommandNs_.load(std::memory_order_acquire);
         if (sentNs != 0)
         {
-            log_info("VOX timing: radio confirmed PTT %s %.1f ms after it was sent", pttState ? "on" : "off", nsToMs(VoxEngine::nowNs() - sentNs));
+            log_info("VOX timing: radio confirmed PTT %s %.1f ms after it was sent", pttState ? "on" : "off", nsToMs(VoxEngine::nowNanoseconds() - sentNs));
         }
     }
 
@@ -1407,7 +1407,7 @@ void MainFrame::voxMark_(VoxMark mark, int64_t ns)
 
     if (ns == 0)
     {
-        ns = VoxEngine::nowNs();
+        ns = VoxEngine::nowNanoseconds();
     }
     voxTimeline_[(int)mark] = ns;
 
@@ -1556,7 +1556,7 @@ void MainFrame::OnVoxTimer(wxTimerEvent&)
         log_info("VOX: triggered at %.1f dBFS, %.1f ms after the speech started (polled %.1f ms after the trigger)",
             g_voxEngine.lastTriggerLevelDbfs(),
             nsToMs(g_voxEngine.lastTriggerNs() - g_voxEngine.lastOnsetNs()),
-            nsToMs(VoxEngine::nowNs() - g_voxEngine.lastTriggerNs()));
+            nsToMs(VoxEngine::nowNanoseconds() - g_voxEngine.lastTriggerNs()));
 
         // While TX was ending, from togglePTT() (off) until the changeover
         // was over? Worked out from the timestamps: this timer doesn't run
@@ -1644,7 +1644,7 @@ void MainFrame::OnVoxTimer(wxTimerEvent&)
         if (voxDeferredTriggerNs_ != 0)
         {
             log_info("VOX: keying for the re-trigger while TX was ending, %.1f ms after it",
-                nsToMs(VoxEngine::nowNs() - voxDeferredTriggerNs_));
+                nsToMs(VoxEngine::nowNanoseconds() - voxDeferredTriggerNs_));
             voxDeferredTriggerNs_ = 0;
         }
         else
@@ -2191,7 +2191,7 @@ void MainFrame::togglePTT(void) {
         txChangeoverOccurring_ = false;
         if (wasInTx)
         {
-            voxChangeoverEndNs_ = VoxEngine::nowNs();
+            voxChangeoverEndNs_ = VoxEngine::nowNanoseconds();
         }
     });
 

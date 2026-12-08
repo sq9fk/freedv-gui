@@ -248,7 +248,7 @@ void VoxEngine::configure(float thresholdDbfs, int hangMs, int preTriggerMs, int
     configGeneration_.fetch_add(1, std::memory_order_release);
 }
 
-int64_t VoxEngine::nowNs() FREEDV_NONBLOCKING
+int64_t VoxEngine::nowNanoseconds() FREEDV_NONBLOCKING
 {
     return std::chrono::duration_cast<std::chrono::nanoseconds>(
         std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -309,7 +309,7 @@ void VoxEngine::processMic(const short* samples, size_t numSamples) FREEDV_NONBL
 
     if (event == VoxDetector::Event::Triggered)
     {
-        auto now = nowNs();
+        auto now = nowNanoseconds();
 
         // The detector and the ring count the same samples since the
         // detector was last reset.
@@ -324,7 +324,7 @@ void VoxEngine::processMic(const short* samples, size_t numSamples) FREEDV_NONBL
     }
     else if (event == VoxDetector::Event::Released)
     {
-        lastReleaseNs_.store(nowNs(), std::memory_order_relaxed);
+        lastReleaseNs_.store(nowNanoseconds(), std::memory_order_relaxed);
         active_.store(false, std::memory_order_release);
         releaseCount_.fetch_add(1, std::memory_order_acq_rel);
     }
@@ -346,6 +346,6 @@ void VoxEngine::noteTxOutput() FREEDV_NONBLOCKING
     if (awaitingFirstTxOutput_.load(std::memory_order_acquire) &&
         awaitingFirstTxOutput_.exchange(false, std::memory_order_acq_rel))
     {
-        firstTxOutputNs_.store(nowNs(), std::memory_order_release);
+        firstTxOutputNs_.store(nowNanoseconds(), std::memory_order_release);
     }
 }

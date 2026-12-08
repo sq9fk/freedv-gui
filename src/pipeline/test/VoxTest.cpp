@@ -418,7 +418,7 @@ bool reportsTimestamps()
 {
     EngineHarness harness;
     harness.engine.setTxInputGate(false);
-    auto before = VoxEngine::nowNs();
+    auto before = VoxEngine::nowNanoseconds();
     for (int i = 0; i < 5; i++) harness.block(true);
     for (int i = 0; i < 40; i++) harness.block(false);
     harness.engine.armPreTrigger(true);
@@ -427,7 +427,7 @@ bool reportsTimestamps()
     harness.engine.noteTxOutput();
     auto firstOut = harness.engine.firstTxOutputNs();
     harness.engine.noteTxOutput(); // only the first one counts
-    auto after = VoxEngine::nowNs();
+    auto after = VoxEngine::nowNanoseconds();
 
     auto& e = harness.engine;
     return e.triggerCount() == 1 && e.releaseCount() == 1 &&
