@@ -1634,6 +1634,30 @@ void MainFrame::OnVoxTimer(wxTimerEvent&)
         }
     }
 
+    // Diagnostics for speech that didn't trigger VOX: once a second while
+    // on RX and not triggered, say how loud the microphone got if it came
+    // anywhere near the threshold.
+    {
+        auto nowNs = VoxEngine::nowNanoseconds();
+        if (tx || voxTxActive_ || g_voxEngine.active() || newTrigger || voxIdleSinceNs_ == 0)
+        {
+            g_voxEngine.takeIdleStats();
+            voxIdleSinceNs_ = nowNs;
+        }
+        else if (nowNs - voxIdleSinceNs_ >= VOX_IDLE_REPORT_MS * 1000000LL)
+        {
+            auto stats = g_voxEngine.takeIdleStats();
+            if (stats.peakDbfs >= (float)voxAppliedThreshold_ - VOX_NEAR_MISS_DB)
+            {
+                log_info("VOX: not triggered in the last %.1f s: microphone peak %.1f dBFS (threshold %d dBFS), "
+                         "%d window(s) of %d ms at or above the threshold, at most %d in a row (%d needed)",
+                    nsToMs(nowNs - voxIdleSinceNs_) / 1000.0, stats.peakDbfs, voxAppliedThreshold_,
+                    stats.loudWindows, VoxDetector::WINDOW_MS, stats.longestLoudRun, g_voxEngine.attackWindows());
+            }
+            voxIdleSinceNs_ = nowNs;
+        }
+    }
+
     // The first modem audio going to the radio.
     auto firstTxOutputNs = g_voxEngine.firstTxOutputNs();
     if (firstTxOutputNs != voxSeenFirstTxOutputNs_)
@@ -1653,6 +1677,18 @@ void MainFrame::OnVoxTimer(wxTimerEvent&)
         !m_RxRunning.load(std::memory_order_acquire) || isReceiveOnly() ||
         vk_state != VK_IDLE || m_btnTogTune->GetValue())
     {
+        // Say why a trigger isn't keying, once per trigger (a changeover
+        // in progress is the normal re-trigger case, logged above).
+        if (!txChangeoverOccurring_ && !tx && g_voxEngine.active() && voxBlockedLoggedTrigger_ != triggers)
+        {
+            voxBlockedLoggedTrigger_ = triggers;
+            log_info("VOX: triggered but not keying:%s%s%s%s%s",
+                applyingSettings_ ? " settings being applied" : "",
+                !m_RxRunning.load(std::memory_order_acquire) ? " modem not running" : "",
+                isReceiveOnly() ? " receive-only" : "",
+                vk_state != VK_IDLE ? " voice keyer active" : "",
+                m_btnTogTune->GetValue() ? " tune on" : "");
+        }
         return;
     }
 
