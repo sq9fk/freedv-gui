@@ -160,6 +160,7 @@ class OptionsDlg : public wxDialog
         wxTextCtrl    *m_txtVoxThresholdDbfs;
         wxTextCtrl    *m_txtVoxHangMs;
         wxTextCtrl    *m_txtVoxPreTriggerMs;
+        wxTextCtrl    *m_txtVoxTailGuardMs;
         void           updateVoxControls_();
         
         /* Waterfall color */

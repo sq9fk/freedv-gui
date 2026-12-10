@@ -102,6 +102,7 @@ public:
         , agcStep_(nullptr)
         , hasEooBeenSent_(false)
         , trimmedTxTail_(false)
+        , voxTailEncodeBudget_(-1)
         , pendingEooCount_(0)
         , helper_(std::move(helper))
         , deferReset_(false)
@@ -172,6 +173,10 @@ private:
     AgcStep* agcStep_;
     bool hasEooBeenSent_;
     bool trimmedTxTail_; // whether this over's queued mic audio has been cut to MAX_TX_TAIL_MS
+
+    // VOX's tail cut (see VoxEngine::DEFAULT_TAIL_GUARD_MS): how much more of
+    // the queued mic audio to encode before the EOO (-1: all of it).
+    int64_t voxTailEncodeBudget_;
     std::unique_ptr<short[]> pendingEooSamples_;
     int pendingEooCount_;
     std::shared_ptr<IRealtimeHelper> helper_;
@@ -251,6 +256,7 @@ private:
     // tests can drive a full cycle without spawning the thread.
     void runOnce_(IRealtimeHelper* helper) FREEDV_NONBLOCKING;
     void txProcessing_(IRealtimeHelper* helper) FREEDV_NONBLOCKING;
+    void applyVoxTailCut_() FREEDV_NONBLOCKING;
     void rxProcessing_(IRealtimeHelper* helper) FREEDV_NONBLOCKING;
     void clearFifos_() FREEDV_NONBLOCKING;
 
