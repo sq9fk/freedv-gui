@@ -98,6 +98,7 @@ void VoxDetector::reset()
     samplesProcessed_ = 0;
     triggerOnsetSample_ = -1;
     releaseSample_ = -1;
+    releaseSpeechEndSample_ = -1;
     idleStats_ = IdleStats();
 }
 
@@ -196,6 +197,7 @@ VoxDetector::Event VoxDetector::endWindow_() FREEDV_NONBLOCKING
             {
                 active_ = false;
                 releaseSample_ = samplesProcessed_;
+                releaseSpeechEndSample_ = samplesProcessed_ - samplesSinceSpeech_;
                 loudWindowsInARow_ = 0;
                 return Event::Released;
             }
@@ -237,6 +239,13 @@ VoxEngine::VoxEngine()
     , heldBackTriggers_(0)
     , lastAudibleRxOutputNs_(0)
     , rxOutputPeakDbfs_(VoxDetector::SILENCE_DBFS)
+    , tailGuardMs_(DEFAULT_TAIL_GUARD_MS)
+    , tailCutArmed_(false)
+    , tailCutRingPos_(-1)
+    , tailSpeechEndRingPos_(-1)
+    , txInputEndRingPos_(-1)
+    , txInputLost_(false)
+    , ringSampleRate_(0)
     , sampleRate_(48000)
     , detector_(48000)
     , appliedConfigGeneration_(0)
@@ -263,6 +272,10 @@ void VoxEngine::prepare(int sampleRate)
     txInputGateOpen_ = false;
     seenTxInputStarts_ = txInputStarts_.load(std::memory_order_acquire);
     wasEnabled_ = false;
+    ringSampleRate_.store(sampleRate_, std::memory_order_release);
+    tailCutRingPos_.store(-1, std::memory_order_release);
+    tailSpeechEndRingPos_.store(-1, std::memory_order_release);
+    txInputEndRingPos_.store(-1, std::memory_order_release);
 
     active_.store(false, std::memory_order_release);
     levelDbfs_.store(VoxDetector::SILENCE_DBFS, std::memory_order_relaxed);
@@ -312,6 +325,9 @@ void VoxEngine::processMic(const short* samples, size_t numSamples) FREEDV_NONBL
         ringWritten_ = 0;
         triggerOnsetRingPos_ = -1;
         txInputGateOpen_ = false;
+        tailCutRingPos_.store(-1, std::memory_order_release);
+        tailSpeechEndRingPos_.store(-1, std::memory_order_release);
+        txInputEndRingPos_.store(-1, std::memory_order_release);
     }
 
     auto generation = configGeneration_.load(std::memory_order_acquire);
@@ -388,6 +404,13 @@ void VoxEngine::processMic(const short* samples, size_t numSamples) FREEDV_NONBL
     }
     else if (event == VoxDetector::Event::Released)
     {
+        // Where the tail cut would end this over (ring and detector count
+        // the same samples).
+        int64_t speechEnd = detector_.releaseSpeechEndSample();
+        int64_t guard = (int64_t)std::max(tailGuardMs_.load(std::memory_order_relaxed), 0) * sampleRate_ / 1000;
+        tailSpeechEndRingPos_.store(speechEnd, std::memory_order_relaxed);
+        tailCutRingPos_.store(speechEnd + guard, std::memory_order_release);
+
         lastReleaseNs_.store(nowNanoseconds(), std::memory_order_relaxed);
         active_.store(false, std::memory_order_release);
         releaseCount_.fetch_add(1, std::memory_order_acq_rel);
@@ -450,8 +473,49 @@ void VoxEngine::setTxInputGate(bool open) FREEDV_NONBLOCKING
 
 void VoxEngine::txInputStarted() FREEDV_NONBLOCKING
 {
+    tailCutArmed_.store(false, std::memory_order_release);
     txInputStarts_.fetch_add(1, std::memory_order_acq_rel);
     txInputGateRequested_.store(true, std::memory_order_release);
+}
+
+VoxEngine::TailCut VoxEngine::takeTailCut(int queuedInputSamples, int inputSampleRate) FREEDV_NONBLOCKING
+{
+    TailCut cut;
+    if (!tailCutArmed_.exchange(false, std::memory_order_acq_rel))
+    {
+        return cut;
+    }
+
+    // Not if VOX has triggered again meanwhile: what's queued may be
+    // speech then. Nor if the queue doesn't line up with the ring.
+    int64_t cutPos = tailCutRingPos_.load(std::memory_order_acquire);
+    int64_t speechEnd = tailSpeechEndRingPos_.load(std::memory_order_relaxed);
+    int64_t end = txInputEndRingPos_.load(std::memory_order_acquire);
+    if (!enabled_.load(std::memory_order_acquire) || active_.load(std::memory_order_acquire) ||
+        tailGuardMs_.load(std::memory_order_relaxed) <= 0 ||
+        inputSampleRate != ringSampleRate_.load(std::memory_order_acquire) ||
+        txInputLost_.load(std::memory_order_acquire) ||
+        cutPos < 0 || end < 0 || queuedInputSamples < 0)
+    {
+        return cut;
+    }
+
+    // The oldest queued sample's place in the ring.
+    int64_t head = end - queuedInputSamples;
+
+    cut.apply = true;
+    cut.speechEndToQueueEndSamples = end - speechEnd;
+    if (cutPos >= head)
+    {
+        cut.encodeInputSamples = std::min<int64_t>(queuedInputSamples, cutPos - head);
+        cut.dropInputSamples = queuedInputSamples - cut.encodeInputSamples;
+    }
+    else
+    {
+        // Encoded already, up to the newest frame or so.
+        cut.dropInputSamples = queuedInputSamples;
+    }
+    return cut;
 }
 
 void VoxEngine::noteTxOutput() FREEDV_NONBLOCKING

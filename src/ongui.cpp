@@ -1621,6 +1621,7 @@ void MainFrame::voxLogEndSummary_()
         voxReleaseIssued_ ? "VOX release" : "PTT release",
         since(VoxMark::TogglePttOff), since(VoxMark::EndingTx), since(VoxMark::EooQueued),
         since(VoxMark::TxDrained), since(VoxMark::PttCmdOff), since(VoxMark::RxOn));
+
 }
 
 void MainFrame::applyVoxSettings_()
@@ -1649,6 +1650,20 @@ void MainFrame::applyVoxSettings_()
         voxAppliedPreTriggerMs_ = config.voxPreTriggerMs;
         g_voxEngine.configure((float)voxAppliedThreshold_, voxAppliedHangMs_, voxAppliedPreTriggerMs_);
         log_info("VOX: threshold %d dBFS, hang %d ms, pre-trigger %d ms", voxAppliedThreshold_, voxAppliedHangMs_, voxAppliedPreTriggerMs_);
+    }
+
+    if (config.voxTailGuardMs != voxAppliedTailGuardMs_)
+    {
+        voxAppliedTailGuardMs_ = config.voxTailGuardMs;
+        g_voxEngine.setTailGuardMs(voxAppliedTailGuardMs_);
+        if (voxAppliedTailGuardMs_ > 0)
+        {
+            log_info("VOX: tail cut on, %d ms after the end of the speech still transmitted", voxAppliedTailGuardMs_);
+        }
+        else
+        {
+            log_info("VOX: tail cut off, the whole hang time is transmitted");
+        }
     }
 }
 
@@ -1847,6 +1862,10 @@ void MainFrame::OnVoxTimer(wxTimerEvent&)
         voxReleaseIssued_ = true;
         voxTimeline_[(int)VoxMark::Release] = g_voxEngine.lastReleaseNs();
         log_info("VOX: unkeying");
+
+        // Ending because VOX released: the hang time's silence queued for
+        // TX needn't all go out.
+        g_voxEngine.armTailCut();
         m_btnTogPTT->SetValue(false);
         togglePTT();
     }
