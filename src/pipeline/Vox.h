@@ -55,6 +55,9 @@
 // hang time, the detector releases. Speech during the hang time simply
 // restarts it.
 //
+// While inhibited (see VoxEngine's anti-VOX), loud windows don't trigger it:
+// it only counts how often they would have.
+//
 // Single-threaded: the audio thread calls process(), and anything else must
 // only look at the detector through VoxEngine's atomics.
 class VoxDetector
@@ -84,6 +87,19 @@ public:
     Event process(const short* samples, size_t numSamples) FREEDV_NONBLOCKING;
 
     void reset();
+
+    // While inhibited, the detector doesn't trigger, and loud windows from
+    // then don't count towards a trigger once it isn't any more.
+    void setInhibited(bool inhibited) { inhibited_ = inhibited; }
+
+    // How often it would have triggered while inhibited (once per run of
+    // loud windows long enough to), since the last call.
+    int takeHeldBackTriggers()
+    {
+        int count = heldBackTriggers_;
+        heldBackTriggers_ = 0;
+        return count;
+    }
 
     bool active() const { return active_; }
 
@@ -127,6 +143,9 @@ private:
     int attackWindows_;
 
     bool active_;
+    bool inhibited_;
+    int heldBackRun_;
+    int heldBackTriggers_;
     double windowSumSquares_;
     int windowFill_;
     int loudWindowsInARow_;
@@ -163,6 +182,7 @@ private:
 //    without an atomic type;
 //  - TX thread: setTxInputGate();
 //  - TX output audio thread: noteTxOutput();
+//  - speaker audio thread: noteRxOutput();
 //  - UI thread: prepare(), configuration, armPreTrigger(), and reading the
 //    status and timestamps.
 class VoxEngine
@@ -175,6 +195,14 @@ public:
     // pipeline when it does: it all goes out, but delayed by that much for
     // the rest of the over.
     static constexpr int MAX_PRE_ROLL_MS = 1000;
+
+    // Anti-VOX: the microphone picks up the speaker, so while FreeDV plays
+    // received audio at least this loud, and for ANTI_VOX_HOLD_MS after,
+    // VOX doesn't key. Keying then would only cut off the other station's
+    // over. The hold covers the speaker's and the microphone's latency and
+    // the room's echo.
+    static constexpr float ANTI_VOX_RX_DBFS = -45.0f;
+    static constexpr int ANTI_VOX_HOLD_MS = 400;
 
     VoxEngine();
 
@@ -209,6 +237,9 @@ public:
     // TX output audio thread: modem audio went to the radio's sound card.
     void noteTxOutput() FREEDV_NONBLOCKING;
 
+    // Speaker audio thread: received audio going to the speaker (anti-VOX).
+    void noteRxOutput(const short* samples, size_t numSamples) FREEDV_NONBLOCKING;
+
     // UI thread: the next TX is one VOX started, so the TX pipeline gets
     // the audio from the pre-trigger time before the trigger.
     void armPreTrigger(bool armed) { preTriggerArmed_.store(armed, std::memory_order_release); }
@@ -227,6 +258,15 @@ public:
     int64_t firstTxOutputNs() const { return firstTxOutputNs_.load(std::memory_order_acquire); }
     int lastPreRollMs() const { return lastPreRollMs_.load(std::memory_order_acquire); }
     float lastTriggerLevelDbfs() const { return lastTriggerLevelDbfs_.load(std::memory_order_acquire); }
+
+    // Anti-VOX: triggers held back because FreeDV was playing received
+    // audio, and when it last played some loud enough for that (0 = never).
+    uint32_t heldBackTriggerCount() const { return heldBackTriggers_.load(std::memory_order_acquire); }
+    int64_t lastAudibleRxOutputNs() const { return lastAudibleRxOutputNs_.load(std::memory_order_acquire); }
+
+    // UI thread: the loudest block of received audio that went to the
+    // speaker since the last call, in dBFS.
+    float takeRxOutputPeakDbfs();
 
     // UI thread: the microphone's VoxDetector::IdleStats since the last
     // call (diagnostics for speech that didn't trigger VOX).
@@ -264,6 +304,9 @@ private:
     std::atomic<float> idlePeakDbfs_;
     std::atomic<int> idleLoudWindows_;
     std::atomic<int> idleLongestLoudRun_;
+    std::atomic<uint32_t> heldBackTriggers_;
+    std::atomic<int64_t> lastAudibleRxOutputNs_;
+    std::atomic<float> rxOutputPeakDbfs_;
 
     // Audio thread only.
     int sampleRate_;

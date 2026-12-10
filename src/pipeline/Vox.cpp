@@ -86,6 +86,9 @@ void VoxDetector::recalculate_()
 void VoxDetector::reset()
 {
     active_ = false;
+    inhibited_ = false;
+    heldBackRun_ = 0;
+    heldBackTriggers_ = 0;
     windowSumSquares_ = 0;
     windowFill_ = 0;
     loudWindowsInARow_ = 0;
@@ -140,8 +143,22 @@ VoxDetector::Event VoxDetector::endWindow_() FREEDV_NONBLOCKING
     if (!active_)
     {
         idleStats_.peakDbfs = std::max(idleStats_.peakDbfs, levelDbfs_);
-        if (levelDbfs_ >= thresholdDbfs_)
+        if (levelDbfs_ >= thresholdDbfs_ && inhibited_)
         {
+            // Loud enough, but not allowed to trigger: count it once per
+            // run that would have, and build no run to trigger on later.
+            heldBackRun_++;
+            if (heldBackRun_ == attackWindows_)
+            {
+                heldBackTriggers_++;
+            }
+            loudWindowsInARow_ = 0;
+            idleStats_.loudWindows++;
+            idleStats_.longestLoudRun = std::max(idleStats_.longestLoudRun, heldBackRun_);
+        }
+        else if (levelDbfs_ >= thresholdDbfs_)
+        {
+            heldBackRun_ = 0;
             if (loudWindowsInARow_ == 0)
             {
                 candidateOnsetSample_ = windowStart;
@@ -162,6 +179,7 @@ VoxDetector::Event VoxDetector::endWindow_() FREEDV_NONBLOCKING
         else
         {
             loudWindowsInARow_ = 0;
+            heldBackRun_ = 0;
         }
     }
     else
@@ -216,6 +234,9 @@ VoxEngine::VoxEngine()
     , idlePeakDbfs_(VoxDetector::SILENCE_DBFS)
     , idleLoudWindows_(0)
     , idleLongestLoudRun_(0)
+    , heldBackTriggers_(0)
+    , lastAudibleRxOutputNs_(0)
+    , rxOutputPeakDbfs_(VoxDetector::SILENCE_DBFS)
     , sampleRate_(48000)
     , detector_(48000)
     , appliedConfigGeneration_(0)
@@ -318,8 +339,19 @@ void VoxEngine::processMic(const short* samples, size_t numSamples) FREEDV_NONBL
     }
     ringWritten_ += numSamples;
 
+    // Anti-VOX: no triggering while the speaker plays received audio.
+    int64_t audibleRxNs = lastAudibleRxOutputNs_.load(std::memory_order_acquire);
+    detector_.setInhibited(
+        audibleRxNs != 0 && nowNanoseconds() - audibleRxNs < (int64_t)ANTI_VOX_HOLD_MS * 1000000LL);
+
     auto event = detector_.process(samples, numSamples);
     levelDbfs_.store(detector_.levelDbfs(), std::memory_order_relaxed);
+
+    int heldBack = detector_.takeHeldBackTriggers();
+    if (heldBack > 0)
+    {
+        heldBackTriggers_.fetch_add((uint32_t)heldBack, std::memory_order_acq_rel);
+    }
 
     // Merge this block's idle statistics into what the UI thread hasn't
     // taken yet.
@@ -369,6 +401,40 @@ VoxDetector::IdleStats VoxEngine::takeIdleStats()
     stats.loudWindows = idleLoudWindows_.exchange(0, std::memory_order_relaxed);
     stats.longestLoudRun = idleLongestLoudRun_.exchange(0, std::memory_order_relaxed);
     return stats;
+}
+
+float VoxEngine::takeRxOutputPeakDbfs()
+{
+    return rxOutputPeakDbfs_.exchange(VoxDetector::SILENCE_DBFS, std::memory_order_relaxed);
+}
+
+void VoxEngine::noteRxOutput(const short* samples, size_t numSamples) FREEDV_NONBLOCKING
+{
+    if (numSamples == 0 || !enabled_.load(std::memory_order_acquire))
+    {
+        return;
+    }
+
+    double sumSquares = 0;
+    for (size_t index = 0; index < numSamples; index++)
+    {
+        double sample = samples[index];
+        sumSquares += sample * sample;
+    }
+    double rms = std::sqrt(sumSquares / numSamples) / 32768.0;
+    float levelDbfs = (rms > 0) ?
+        std::max((float)(20.0 * std::log10(rms)), VoxDetector::SILENCE_DBFS) : VoxDetector::SILENCE_DBFS;
+
+    float peak = rxOutputPeakDbfs_.load(std::memory_order_relaxed);
+    while (levelDbfs > peak &&
+        !rxOutputPeakDbfs_.compare_exchange_weak(peak, levelDbfs, std::memory_order_relaxed))
+    {
+    }
+
+    if (levelDbfs >= ANTI_VOX_RX_DBFS)
+    {
+        lastAudibleRxOutputNs_.store(nowNanoseconds(), std::memory_order_release);
+    }
 }
 
 int VoxEngine::attackWindows() const
