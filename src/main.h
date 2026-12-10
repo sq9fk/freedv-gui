@@ -472,6 +472,7 @@ class MainFrame : public TopFrame
         int                     voxAppliedThreshold_{INT_MIN};
         int                     voxAppliedHangMs_{-1};
         int                     voxAppliedPreTriggerMs_{-1};
+        int                     voxAppliedTailGuardMs_{-1};
 
         // Timeline of the current TX for measuring VOX (steady_clock ns).
         enum class VoxMark

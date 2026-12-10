@@ -116,6 +116,10 @@ public:
     // Where (in samples since the last reset()) the last release happened.
     int64_t releaseSample() const { return releaseSample_; }
 
+    // Where (in samples since the last reset()) the speech before the last
+    // release ended: the end of the last window that counted as speech.
+    int64_t releaseSpeechEndSample() const { return releaseSpeechEndSample_; }
+
     // What the microphone did while the detector wasn't triggered, since
     // the last takeIdleStats(): for telling why speech didn't trigger it
     // (too quiet, or too short for the attack time).
@@ -156,6 +160,7 @@ private:
     int64_t samplesProcessed_;
     int64_t triggerOnsetSample_;
     int64_t releaseSample_;
+    int64_t releaseSpeechEndSample_;
     IdleStats idleStats_;
 
     void recalculate_();
@@ -204,6 +209,18 @@ public:
     static constexpr float ANTI_VOX_RX_DBFS = -45.0f;
     static constexpr int ANTI_VOX_HOLD_MS = 400;
 
+    // When VOX releases, the end of the speech is followed by the hang
+    // time's silence, and when the over carries a backlog (e.g. it started
+    // with a re-trigger's pre-roll) much of that is still queued as
+    // microphone audio waiting to be encoded. Without the tail cut, all of
+    // it is encoded before the EOO. With it, only the guard time after the
+    // end of the speech is (the hang time can hold the quiet end of a word
+    // that's under the threshold), and the EOO follows straight after.
+    // (Modem audio already encoded isn't touched: it's at most about a
+    // modem frame.) Only for overs VOX ends; the PTT button and the voice
+    // keyer end overs as before.
+    static constexpr int DEFAULT_TAIL_GUARD_MS = 150;
+
     VoxEngine();
 
     // UI thread, while the audio isn't running: sizes the buffer for the
@@ -243,6 +260,37 @@ public:
     // UI thread: the next TX is one VOX started, so the TX pipeline gets
     // the audio from the pre-trigger time before the trigger.
     void armPreTrigger(bool armed) { preTriggerArmed_.store(armed, std::memory_order_release); }
+
+    // Tail cut (see DEFAULT_TAIL_GUARD_MS).
+    //
+    // UI thread: how much audio after the end of the speech still goes out
+    // (0 or less turns the tail cut off).
+    void setTailGuardMs(int ms) { tailGuardMs_.store(ms, std::memory_order_relaxed); }
+    int tailGuardMs() const { return tailGuardMs_.load(std::memory_order_relaxed); }
+
+    // UI thread: the over that's about to end is ending because VOX
+    // released, so its tail may be cut.
+    void armTailCut() { tailCutArmed_.store(true, std::memory_order_release); }
+
+    // Audio thread (mic): some microphone audio didn't fit in the TX
+    // pipeline's FIFO, so its contents no longer line up with the ring.
+    void noteTxInputLost() FREEDV_NONBLOCKING { txInputLost_.store(true, std::memory_order_release); }
+
+    struct TailCut
+    {
+        bool apply = false;
+        // Of the microphone audio queued for the TX pipeline: how much more
+        // to encode, and how much is past the cut (dropped).
+        int64_t encodeInputSamples = 0;
+        int64_t dropInputSamples = 0;
+        // From the end of the speech to the newest audio queued.
+        int64_t speechEndToQueueEndSamples = 0;
+    };
+
+    // TX thread, once when TX is ending: whether to cut this over's tail,
+    // given how much microphone audio is queued for it (at inputSampleRate,
+    // which has to be the microphone's for the cut to apply).
+    TailCut takeTailCut(int queuedInputSamples, int inputSampleRate) FREEDV_NONBLOCKING;
 
     // Status, for the UI thread.
     bool active() const { return active_.load(std::memory_order_acquire); }
@@ -307,6 +355,15 @@ private:
     std::atomic<uint32_t> heldBackTriggers_;
     std::atomic<int64_t> lastAudibleRxOutputNs_;
     std::atomic<float> rxOutputPeakDbfs_;
+
+    // Tail cut.
+    std::atomic<int> tailGuardMs_;
+    std::atomic<bool> tailCutArmed_;
+    std::atomic<int64_t> tailCutRingPos_;     // end of the speech + guard, at the last release (-1: none)
+    std::atomic<int64_t> tailSpeechEndRingPos_;
+    std::atomic<int64_t> txInputEndRingPos_;  // end of what went to the TX pipeline (-1: nothing yet)
+    std::atomic<bool> txInputLost_;
+    std::atomic<int> ringSampleRate_;
 
     // Audio thread only.
     int sampleRate_;
@@ -383,10 +440,13 @@ bool VoxEngine::takeTxInput(const short* block, size_t numSamples, WriteFn&& wri
             pos += chunk;
             remaining -= chunk;
         }
+        txInputLost_.store(false, std::memory_order_release);
+        txInputEndRingPos_.store(ringWritten_, std::memory_order_release);
         return true;
     }
 
     write(block, numSamples);
+    txInputEndRingPos_.store(ringWritten_, std::memory_order_release);
     return true;
 }
 

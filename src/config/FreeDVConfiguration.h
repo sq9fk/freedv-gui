@@ -109,6 +109,7 @@ public:
     ConfigurationDataElement<int> voxThresholdDbfs;
     ConfigurationDataElement<int> voxHangMs;
     ConfigurationDataElement<int> voxPreTriggerMs;
+    ConfigurationDataElement<int> voxTailGuardMs;
 
     ConfigurationDataElement<bool> monitorVoiceKeyerAudio;
     ConfigurationDataElement<float> monitorVoiceKeyerAudioVol;

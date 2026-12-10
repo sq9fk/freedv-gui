@@ -579,6 +579,118 @@ bool reportsTimestamps()
         e.firstTxOutputNs() == firstOut && firstOut <= after;
 }
 
+// An over VOX keyed: quiet, speech (triggers), TX starts, more speech, then
+// quiet until VOX releases (hang time 300 ms). Returns where the speech
+// ended, in samples.
+int64_t talkUntilRelease(EngineHarness& harness, int speechBlocks = 50)
+{
+    harness.engine.setTxInputGate(false);
+    for (int i = 0; i < 20; i++) harness.block(false);
+    for (int i = 0; i < 10; i++) harness.block(true);
+    harness.engine.armPreTrigger(true);
+    harness.engine.txInputStarted();
+    for (int i = 0; i < speechBlocks; i++) harness.block(true);
+    int64_t speechEnd = harness.position;
+    while (harness.engine.active()) harness.block(false);
+    return speechEnd;
+}
+
+bool tailCutKeepsTheGuardAfterTheSpeech()
+{
+    EngineHarness harness;
+    int64_t speechEnd = talkUntilRelease(harness);
+    harness.engine.armTailCut();
+
+    // Nothing of this over has been encoded yet: all of it is queued.
+    int queued = (int)harness.sentToTx.size();
+    auto cut = harness.engine.takeTailCut(queued, SAMPLE_RATE);
+    int64_t head = harness.position - queued;
+    int64_t expectedEncode = speechEnd + msToSamples(VoxEngine::DEFAULT_TAIL_GUARD_MS) - head;
+    if (!cut.apply || cut.encodeInputSamples != expectedEncode ||
+        cut.dropInputSamples != queued - expectedEncode ||
+        cut.speechEndToQueueEndSamples != harness.position - speechEnd)
+    {
+        std::cout << "[apply " << cut.apply << ", encode " << cut.encodeInputSamples << " (expected " << expectedEncode
+                  << "), drop " << cut.dropInputSamples << "] ";
+        return false;
+    }
+
+    // What's encoded ends with the guard time of quiet after the speech.
+    return harness.sentToTx[(size_t)(speechEnd - head - 1)] == numbered(speechEnd - 1, true) &&
+        harness.sentToTx[(size_t)(expectedEncode - 1)] == numbered(head + expectedEncode - 1, false);
+}
+
+bool tailCutDropsAllWhenThePastCutIsEncoded()
+{
+    EngineHarness harness;
+    int64_t speechEnd = talkUntilRelease(harness);
+    harness.engine.armTailCut();
+
+    // The TX thread has kept up: only the newest 20 ms are queued.
+    int queued = msToSamples(20);
+    auto cut = harness.engine.takeTailCut(queued, SAMPLE_RATE);
+    int64_t head = harness.position - queued;
+    int64_t cutPos = speechEnd + msToSamples(VoxEngine::DEFAULT_TAIL_GUARD_MS);
+    return head > cutPos && cut.apply && cut.encodeInputSamples == 0 && cut.dropInputSamples == queued;
+}
+
+bool tailCutOnlyWhenArmedAndOnce()
+{
+    EngineHarness harness;
+    talkUntilRelease(harness);
+    int queued = (int)harness.sentToTx.size();
+    if (harness.engine.takeTailCut(queued, SAMPLE_RATE).apply) return false;
+    harness.engine.armTailCut();
+    if (!harness.engine.takeTailCut(queued, SAMPLE_RATE).apply) return false;
+    return !harness.engine.takeTailCut(queued, SAMPLE_RATE).apply;
+}
+
+bool tailCutNotWhenTalkingAgain()
+{
+    EngineHarness harness;
+    talkUntilRelease(harness);
+    harness.engine.armTailCut();
+    for (int i = 0; i < 3; i++) harness.block(true);
+    return harness.engine.active() &&
+        !harness.engine.takeTailCut((int)harness.sentToTx.size(), SAMPLE_RATE).apply;
+}
+
+bool tailCutOffWithNoGuard()
+{
+    EngineHarness harness;
+    harness.engine.setTailGuardMs(0);
+    talkUntilRelease(harness);
+    harness.engine.armTailCut();
+    return !harness.engine.takeTailCut((int)harness.sentToTx.size(), SAMPLE_RATE).apply;
+}
+
+bool tailCutNotWhenTxInputWasLost()
+{
+    EngineHarness harness;
+    talkUntilRelease(harness);
+    harness.engine.noteTxInputLost();
+    harness.engine.armTailCut();
+    return !harness.engine.takeTailCut((int)harness.sentToTx.size(), SAMPLE_RATE).apply;
+}
+
+bool tailCutNotAtAnotherSampleRate()
+{
+    EngineHarness harness;
+    talkUntilRelease(harness);
+    harness.engine.armTailCut();
+    return !harness.engine.takeTailCut((int)harness.sentToTx.size(), SAMPLE_RATE / 2).apply;
+}
+
+bool newTxForgetsAnArmedTailCut()
+{
+    EngineHarness harness;
+    talkUntilRelease(harness);
+    harness.engine.armTailCut();
+    harness.engine.txInputStarted();
+    return !harness.engine.takeTailCut((int)harness.sentToTx.size(), SAMPLE_RATE).apply;
+}
+
+
 }
 
 int main()
@@ -610,5 +722,13 @@ int main()
     executeTestCase("voxKeysAgainOnceTheSpeakerHasBeenQuiet", voxKeysAgainOnceTheSpeakerHasBeenQuiet);
     executeTestCase("disabledVoxIgnoresSpeakerAudio", disabledVoxIgnoresSpeakerAudio);
     executeTestCase("reportsTimestamps", reportsTimestamps);
+    executeTestCase("tailCutKeepsTheGuardAfterTheSpeech", tailCutKeepsTheGuardAfterTheSpeech);
+    executeTestCase("tailCutDropsAllWhenThePastCutIsEncoded", tailCutDropsAllWhenThePastCutIsEncoded);
+    executeTestCase("tailCutOnlyWhenArmedAndOnce", tailCutOnlyWhenArmedAndOnce);
+    executeTestCase("tailCutNotWhenTalkingAgain", tailCutNotWhenTalkingAgain);
+    executeTestCase("tailCutOffWithNoGuard", tailCutOffWithNoGuard);
+    executeTestCase("tailCutNotWhenTxInputWasLost", tailCutNotWhenTxInputWasLost);
+    executeTestCase("tailCutNotAtAnotherSampleRate", tailCutNotAtAnotherSampleRate);
+    executeTestCase("newTxForgetsAnArmedTailCut", newTxForgetsAnArmedTailCut);
     return testResult();
 }

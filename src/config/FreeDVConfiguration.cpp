@@ -100,6 +100,7 @@ FreeDVConfiguration::FreeDVConfiguration()
     , voxThresholdDbfs("/Experimental/Vox/ThresholdDbfs", -40)
     , voxHangMs("/Experimental/Vox/HangMs", 800)
     , voxPreTriggerMs("/Experimental/Vox/PreTriggerMs", 100)
+    , voxTailGuardMs("/Experimental/Vox/TailGuardMs", 150)
 
     , monitorVoiceKeyerAudio("/Monitor/VoiceKeyerAudio", false)
     , monitorVoiceKeyerAudioVol("/Monitor/VoiceKeyerAudioVol", 0)
@@ -124,6 +125,7 @@ FreeDVConfiguration::FreeDVConfiguration()
     voxThresholdDbfs.setLimits(-90, 0);
     voxHangMs.setLimits(50, 10000);
     voxPreTriggerMs.setLimits(0, 500);
+    voxTailGuardMs.setLimits(0, 2000);
 }
 
 void FreeDVConfiguration::load(wxConfigBase* config)
@@ -246,6 +248,7 @@ void FreeDVConfiguration::load(wxConfigBase* config)
     load_(config, voxThresholdDbfs);
     load_(config, voxHangMs);
     load_(config, voxPreTriggerMs);
+    load_(config, voxTailGuardMs);
 
     load_(config, txRxDelayMilliseconds);
 
@@ -328,6 +331,7 @@ void FreeDVConfiguration::save(wxConfigBase* config)
     save_(config, voxThresholdDbfs);
     save_(config, voxHangMs);
     save_(config, voxPreTriggerMs);
+    save_(config, voxTailGuardMs);
 
     save_(config, monitorVoiceKeyerAudio);
     save_(config, monitorTxAudio);

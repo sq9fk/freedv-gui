@@ -4991,6 +4991,7 @@ void MainFrame::OnTxInAudioData_(IAudioDevice& dev, void* data, size_t size, voi
             if (overflowed)
             {
                 g_infifo2_full.fetch_add(1, std::memory_order_relaxed);
+                g_voxEngine.noteTxInputLost();
             }
         }
 

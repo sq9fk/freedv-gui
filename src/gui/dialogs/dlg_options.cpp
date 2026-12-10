@@ -605,6 +605,11 @@ OptionsDlg::OptionsDlg(wxWindow* parent, wxWindowID id, const wxString& title, c
     m_txtVoxPreTriggerMs = new wxTextCtrl(sb_ptt, wxID_ANY, wxEmptyString, wxDefaultPosition, wxSize(60, -1), 0, wxTextValidator(wxFILTER_DIGITS));
     m_txtVoxPreTriggerMs->SetToolTip(_("How much of the audio from before the trigger is transmitted, so that the first syllable isn't lost."));
     voxSizer->Add(m_txtVoxPreTriggerMs, 0, static_cast<int>(wxALL) | wxALIGN_CENTER_VERTICAL, 5);
+    voxSizer->Add(new wxStaticText(sb_ptt, wxID_ANY, _("ms, tail")), 0, static_cast<int>(wxALL) | wxALIGN_CENTER_VERTICAL, 5);
+
+    m_txtVoxTailGuardMs = new wxTextCtrl(sb_ptt, wxID_ANY, wxEmptyString, wxDefaultPosition, wxSize(60, -1), 0, wxTextValidator(wxFILTER_DIGITS));
+    m_txtVoxTailGuardMs->SetToolTip(_("When VOX stops transmitting, how much of the audio after the end of the speech is still transmitted; the rest of the hang time isn't. 0 transmits all of it."));
+    voxSizer->Add(m_txtVoxTailGuardMs, 0, static_cast<int>(wxALL) | wxALIGN_CENTER_VERTICAL, 5);
     voxSizer->Add(new wxStaticText(sb_ptt, wxID_ANY, _("ms")), 0, static_cast<int>(wxALL) | wxALIGN_CENTER_VERTICAL, 5);
 
     sbSizer_ptt->Add(voxSizer, 0, static_cast<int>(wxALL), 0);
@@ -1282,6 +1287,7 @@ OptionsDlg::OptionsDlg(wxWindow* parent, wxWindowID id, const wxString& title, c
     m_txtVoxThresholdDbfs->SetName("settings.txtVoxThresholdDbfs");
     m_txtVoxHangMs->SetName("settings.txtVoxHangMs");
     m_txtVoxPreTriggerMs->SetName("settings.txtVoxPreTriggerMs");
+    m_txtVoxTailGuardMs->SetName("settings.txtVoxTailGuardMs");
     m_waterfallColorScheme1->SetName("settings.waterfallColorScheme1");
     m_waterfallColorScheme2->SetName("settings.waterfallColorScheme2");
     m_waterfallColorScheme3->SetName("settings.waterfallColorScheme3");
@@ -1693,6 +1699,7 @@ void OptionsDlg::ExchangeData(int inout, bool storePersistent)
         m_txtVoxThresholdDbfs->SetValue(wxString::Format("%d", editedConfig_.voxThresholdDbfs.get()));
         m_txtVoxHangMs->SetValue(wxString::Format("%d", editedConfig_.voxHangMs.get()));
         m_txtVoxPreTriggerMs->SetValue(wxString::Format("%d", editedConfig_.voxPreTriggerMs.get()));
+        m_txtVoxTailGuardMs->SetValue(wxString::Format("%d", editedConfig_.voxTailGuardMs.get()));
         updateVoxControls_();
 
         m_ckboxAutoStartOnLaunch->SetValue(editedConfig_.autoStartOnLaunch);
@@ -1972,6 +1979,10 @@ void OptionsDlg::ExchangeData(int inout, bool storePersistent)
         if (ReadWholeNumber(m_txtVoxPreTriggerMs->GetValue(), number))
         {
             editedConfig_.voxPreTriggerMs = Clamped<int>(number, INT_MIN, INT_MAX);
+        }
+        if (ReadWholeNumber(m_txtVoxTailGuardMs->GetValue(), number))
+        {
+            editedConfig_.voxTailGuardMs = Clamped<int>(number, INT_MIN, INT_MAX);
         }
 
         // General reporting config
@@ -2529,6 +2540,7 @@ void OptionsDlg::updateVoxControls_()
     m_txtVoxThresholdDbfs->Enable(vox);
     m_txtVoxHangMs->Enable(vox);
     m_txtVoxPreTriggerMs->Enable(vox);
+    m_txtVoxTailGuardMs->Enable(vox);
 }
 
 void OptionsDlg::OnTOTTimerEnable(wxCommandEvent&)

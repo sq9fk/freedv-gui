@@ -856,6 +856,7 @@ void TxRxThread::txProcessing_(IRealtimeHelper* helper) FREEDV_NONBLOCKING
             pendingEooCount_ = 0;
             reachedMinimumTxInput_ = false;
             trimmedTxTail_ = false;
+            voxTailEncodeBudget_ = -1;
             coveredInputSamples_ = 0;
 
             // Now that infifo2 is empty, let the microphone audio in again
@@ -915,8 +916,20 @@ void TxRxThread::txProcessing_(IRealtimeHelper* helper) FREEDV_NONBLOCKING
             if (!trimmedTxTail_)
             {
                 trimmedTxTail_ = true;
+                applyVoxTailCut_();
+
+                // (With the tail cut, only what it leaves to encode counts.)
                 int maxTailSamples = (MAX_TX_TAIL_MS * inputSampleRate_) / MS_TO_SEC;
-                int excess = cbData->infifo2->numUsed() - maxTailSamples;
+                int queued = cbData->infifo2->numUsed();
+                if (voxTailEncodeBudget_ >= 0)
+                {
+                    queued = (int)std::min<int64_t>(queued, voxTailEncodeBudget_);
+                }
+                int excess = queued - maxTailSamples;
+                if (excess > 0 && voxTailEncodeBudget_ >= 0)
+                {
+                    voxTailEncodeBudget_ -= excess;
+                }
                 int dropped = 0;
                 while (excess > 0)
                 {
@@ -939,6 +952,7 @@ void TxRxThread::txProcessing_(IRealtimeHelper* helper) FREEDV_NONBLOCKING
         else
         {
             trimmedTxTail_ = false;
+            voxTailEncodeBudget_ = -1;
         }
 
         // Tracks whether this wake cycle managed to read *any* real mic
@@ -972,10 +986,20 @@ void TxRxThread::txProcessing_(IRealtimeHelper* helper) FREEDV_NONBLOCKING
             // There may be recorded audio left to encode while ending TX. To handle this,
             // we keep reading from the FIFO until we have less than nsam_in_48 samples available.
             auto inputPtr = inputSamples_.get();
-            int nread = cbData->infifo2->read(inputPtr, nsam_in_48);
+            int nread = -1;
+            if (voxTailEncodeBudget_ < 0 || voxTailEncodeBudget_ >= nsam_in_48)
+            {
+                // (Once VOX's tail cut has had all it allows, what's left
+                // in infifo2 is past the cut, and isn't read.)
+                nread = cbData->infifo2->read(inputPtr, nsam_in_48);
+            }
             if (nread == 0)
             {
                 gotAnyMicData = true;
+                if (voxTailEncodeBudget_ >= 0)
+                {
+                    voxTailEncodeBudget_ -= nsam_in_48;
+                }
             }
             if (nread != 0 && endingTx.load(std::memory_order_acquire))
             {
@@ -1142,6 +1166,26 @@ void TxRxThread::txProcessing_(IRealtimeHelper* helper) FREEDV_NONBLOCKING
         // Nothing takes microphone audio until then.
         g_voxEngine.setTxInputGate(false);
     }
+}
+
+void TxRxThread::applyVoxTailCut_() FREEDV_NONBLOCKING
+{
+    paCallBackData  *cbData = g_rxUserdata;
+
+    auto cut = g_voxEngine.takeTailCut(cbData->infifo2->numUsed(), inputSampleRate_);
+    if (!cut.apply)
+    {
+        return;
+    }
+
+    voxTailEncodeBudget_ = cut.encodeInputSamples;
+
+    FREEDV_BEGIN_VERIFIED_SAFE
+    log_info("VOX tail cut: speech ended %d ms before the newest mic audio; encoding %d ms more of it, dropping %d ms",
+             (int)(cut.speechEndToQueueEndSamples * MS_TO_SEC / inputSampleRate_),
+             (int)(cut.encodeInputSamples * MS_TO_SEC / inputSampleRate_),
+             (int)(cut.dropInputSamples * MS_TO_SEC / inputSampleRate_));
+    FREEDV_END_VERIFIED_SAFE
 }
 
 void TxRxThread::rxProcessing_(IRealtimeHelper* helper) FREEDV_NONBLOCKING
