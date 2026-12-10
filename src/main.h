@@ -465,6 +465,10 @@ class MainFrame : public TopFrame
         static constexpr int    VOX_NEAR_MISS_DB = 15;
         int64_t                 voxIdleSinceNs_{0};
         uint32_t                voxBlockedLoggedTrigger_{0};
+        // Logging triggers held back by the anti-VOX, at most this often.
+        static constexpr int    VOX_HELD_BACK_REPORT_MS = 1000;
+        uint32_t                voxSeenHeldBack_{0};
+        int64_t                 voxHeldBackLoggedNs_{0};
         int                     voxAppliedThreshold_{INT_MIN};
         int                     voxAppliedHangMs_{-1};
         int                     voxAppliedPreTriggerMs_{-1};

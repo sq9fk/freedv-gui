@@ -1583,6 +1583,23 @@ void MainFrame::OnVoxTimer(wxTimerEvent&)
         }
     }
 
+    // Speech held back by the anti-VOX because FreeDV was playing received
+    // audio (the microphone picking up the speaker, most likely).
+    auto heldBack = g_voxEngine.heldBackTriggerCount();
+    if (heldBack != voxSeenHeldBack_)
+    {
+        auto currentNs = VoxEngine::nowNanoseconds();
+        if (currentNs - voxHeldBackLoggedNs_ >= VOX_HELD_BACK_REPORT_MS * 1000000LL)
+        {
+            log_info("VOX: not keying, FreeDV is playing received audio (%u trigger(s) held back; speaker peak %.1f dBFS, "
+                     "%.0f ms ago; VOX may key %d ms after the speaker goes quiet)",
+                heldBack - voxSeenHeldBack_, g_voxEngine.takeRxOutputPeakDbfs(),
+                nsToMs(currentNs - g_voxEngine.lastAudibleRxOutputNs()), VoxEngine::ANTI_VOX_HOLD_MS);
+            voxSeenHeldBack_ = heldBack;
+            voxHeldBackLoggedNs_ = currentNs;
+        }
+    }
+
     // Diagnostics for speech that didn't trigger VOX: once a second while
     // on RX and not triggered, say how loud the microphone got if it came
     // anywhere near the threshold.

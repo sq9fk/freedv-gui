@@ -1,5 +1,7 @@
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <thread>
 #include <initializer_list>
 #include <cstdlib>
 #include <vector>
@@ -182,6 +184,59 @@ bool hysteresisHoldsQuieterSpeech()
 
     run = feed(detector, tone(-30.0f - VoxDetector::HYSTERESIS_DB - 3.0f, 1000));
     return run.releases == 1 && !detector.active();
+}
+
+bool inhibitedDetectorHoldsBackTriggers()
+{
+    auto detector = makeDetector(-30.0f);
+    detector.setInhibited(true);
+    auto first = feed(detector, tone(-20.0f, 200));
+    int heldBackFirst = detector.takeHeldBackTriggers();
+    feed(detector, silence(20));
+    auto second = feed(detector, tone(-20.0f, 100));
+    int heldBackSecond = detector.takeHeldBackTriggers();
+    return first.triggers == 0 && second.triggers == 0 && !detector.active() &&
+        heldBackFirst == 1 && heldBackSecond == 1 && detector.takeHeldBackTriggers() == 0;
+}
+
+bool inhibitedBlipsAreNotHeldBackTriggers()
+{
+    // Too short for the attack time: wouldn't have triggered anyway.
+    auto detector = makeDetector(-30.0f, 500, 20);
+    detector.setInhibited(true);
+    std::vector<short> audio;
+    for (int i = 0; i < 5; i++)
+    {
+        auto blip = tone(-20.0f, VoxDetector::WINDOW_MS);
+        auto gap = silence(20);
+        audio.insert(audio.end(), blip.begin(), blip.end());
+        audio.insert(audio.end(), gap.begin(), gap.end());
+    }
+    auto run = feed(detector, audio, WINDOW);
+    return run.triggers == 0 && detector.takeHeldBackTriggers() == 0;
+}
+
+bool triggersOnAFreshRunOnceNoLongerInhibited()
+{
+    // Speech going on from while inhibited triggers once it isn't, but only
+    // after a fresh attack time, and starts where that run did.
+    auto detector = makeDetector(-30.0f, 500, 10);
+    detector.setInhibited(true);
+    feed(detector, tone(-20.0f, 100), WINDOW);
+    detector.setInhibited(false);
+    auto run = feed(detector, tone(-20.0f, 100), WINDOW);
+    return run.triggers == 1 && detector.active() &&
+        detector.triggerOnsetSample() == msToSamples(100) && detector.takeHeldBackTriggers() == 1;
+}
+
+bool inhibitionDoesNotEndSpeechAlreadyTriggered()
+{
+    auto detector = makeDetector(-30.0f, 100);
+    auto first = feed(detector, tone(-20.0f, 50));
+    detector.setInhibited(true);
+    auto second = feed(detector, tone(-20.0f, 200));
+    return first.triggers == 1 && second.triggers == 0 && second.releases == 0 &&
+        detector.active() && detector.takeHeldBackTriggers() == 0;
 }
 
 bool resultDoesNotDependOnBlockSize()
@@ -453,6 +508,54 @@ bool engineCollectsIdleStatsUntilTaken()
         harness.engine.attackWindows() == 2;
 }
 
+bool speakerAudioHoldsBackVox()
+{
+    EngineHarness harness;
+    harness.engine.setTxInputGate(false);
+    auto speaker = tone(-20.0f, 20);
+    harness.engine.noteRxOutput(speaker.data(), speaker.size());
+    for (int i = 0; i < 20; i++) harness.block(true);
+    auto& e = harness.engine;
+    return e.triggerCount() == 0 && !e.active() && e.heldBackTriggerCount() == 1 &&
+        e.lastAudibleRxOutputNs() != 0 && std::fabs(e.takeRxOutputPeakDbfs() - -20.0f) < 0.1f &&
+        e.takeRxOutputPeakDbfs() == VoxDetector::SILENCE_DBFS && harness.sentToTx.empty();
+}
+
+bool quietSpeakerAudioDoesNotHoldBackVox()
+{
+    EngineHarness harness;
+    harness.engine.setTxInputGate(false);
+    auto speaker = tone(VoxEngine::ANTI_VOX_RX_DBFS - 6.0f, 20);
+    harness.engine.noteRxOutput(speaker.data(), speaker.size());
+    for (int i = 0; i < 5; i++) harness.block(true);
+    auto& e = harness.engine;
+    return e.triggerCount() == 1 && e.heldBackTriggerCount() == 0 && e.lastAudibleRxOutputNs() == 0;
+}
+
+bool voxKeysAgainOnceTheSpeakerHasBeenQuiet()
+{
+    EngineHarness harness;
+    harness.engine.setTxInputGate(false);
+    auto speaker = tone(-20.0f, 20);
+    harness.engine.noteRxOutput(speaker.data(), speaker.size());
+    for (int i = 0; i < 5; i++) harness.block(true);
+    bool heldBack = harness.engine.triggerCount() == 0 && harness.engine.heldBackTriggerCount() == 1;
+
+    std::this_thread::sleep_for(std::chrono::milliseconds(VoxEngine::ANTI_VOX_HOLD_MS + 50));
+    for (int i = 0; i < 5; i++) harness.block(true);
+    return heldBack && harness.engine.triggerCount() == 1 && harness.engine.active() &&
+        harness.engine.heldBackTriggerCount() == 1;
+}
+
+bool disabledVoxIgnoresSpeakerAudio()
+{
+    EngineHarness harness(100, false);
+    auto speaker = tone(-20.0f, 20);
+    harness.engine.noteRxOutput(speaker.data(), speaker.size());
+    return harness.engine.lastAudibleRxOutputNs() == 0 &&
+        harness.engine.takeRxOutputPeakDbfs() == VoxDetector::SILENCE_DBFS;
+}
+
 bool reportsTimestamps()
 {
     EngineHarness harness;
@@ -488,6 +591,10 @@ int main()
     executeTestCase("speechDuringHangRestartsIt", speechDuringHangRestartsIt);
     executeTestCase("retriggersAfterRelease", retriggersAfterRelease);
     executeTestCase("hysteresisHoldsQuieterSpeech", hysteresisHoldsQuieterSpeech);
+    executeTestCase("inhibitedDetectorHoldsBackTriggers", inhibitedDetectorHoldsBackTriggers);
+    executeTestCase("inhibitedBlipsAreNotHeldBackTriggers", inhibitedBlipsAreNotHeldBackTriggers);
+    executeTestCase("triggersOnAFreshRunOnceNoLongerInhibited", triggersOnAFreshRunOnceNoLongerInhibited);
+    executeTestCase("inhibitionDoesNotEndSpeechAlreadyTriggered", inhibitionDoesNotEndSpeechAlreadyTriggered);
     executeTestCase("resultDoesNotDependOnBlockSize", resultDoesNotDependOnBlockSize);
     executeTestCase("disabledLeavesTxInputAlone", disabledLeavesTxInputAlone);
     executeTestCase("nothingGoesToTxWhileReceiving", nothingGoesToTxWhileReceiving);
@@ -498,6 +605,10 @@ int main()
     executeTestCase("newTxIsSeenEvenIfTheGateNeverLookedClosed", newTxIsSeenEvenIfTheGateNeverLookedClosed);
     executeTestCase("idleStatsShowWhySpeechDidNotTrigger", idleStatsShowWhySpeechDidNotTrigger);
     executeTestCase("engineCollectsIdleStatsUntilTaken", engineCollectsIdleStatsUntilTaken);
+    executeTestCase("speakerAudioHoldsBackVox", speakerAudioHoldsBackVox);
+    executeTestCase("quietSpeakerAudioDoesNotHoldBackVox", quietSpeakerAudioDoesNotHoldBackVox);
+    executeTestCase("voxKeysAgainOnceTheSpeakerHasBeenQuiet", voxKeysAgainOnceTheSpeakerHasBeenQuiet);
+    executeTestCase("disabledVoxIgnoresSpeakerAudio", disabledVoxIgnoresSpeakerAudio);
     executeTestCase("reportsTimestamps", reportsTimestamps);
     return testResult();
 }

@@ -5137,6 +5137,12 @@ void MainFrame::OnRxOutAudioData_(IAudioDevice& dev, void* data, size_t size, vo
         toRead = 0;
     }
 
+    // VOX's anti-VOX: the microphone may pick up what the speaker plays.
+    if (toRead > 0 && !g_tx.load(std::memory_order_relaxed))
+    {
+        g_voxEngine.noteRxOutput(tmpOutput, toRead);
+    }
+
     auto numChannels = dev.getNumChannels();
     for (size_t count = 0; count < size; count++)
     {
