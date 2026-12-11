@@ -1,0 +1,20 @@
+diff --git a/src/pipeline/RADETransmitStep.cpp b/src/pipeline/RADETransmitStep.cpp
+--- a/src/pipeline/RADETransmitStep.cpp
++++ b/src/pipeline/RADETransmitStep.cpp
+@@ -64,7 +64,15 @@ using namespace std::chrono_literals;
+ // transmitted out over the air. This was determined experimentally using the FlexRadio
+ // waveform and OTA testing to be 200ms. Other radios (especially ones directly connected
+ // to a PC) may not need as long.
+-const int NUM_SAMPLES_SILENCE = 200 * RADE_MODEM_SAMPLE_RATE / 1000;
++//
++// Fork-only test build: FDV_EOO_SILENCE_MS (0-1000) overrides the 0 ms default (upstream: 200 ms).
++#include <cstdlib>
++static const int NUM_SAMPLES_SILENCE = []() {
++    const char* env = getenv("FDV_EOO_SILENCE_MS");
++    int ms = env != nullptr ? atoi(env) : 0;
++    ms = ms < 0 ? 0 : (ms > 1000 ? 1000 : ms);
++    return ms * RADE_MODEM_SAMPLE_RATE / 1000;
++}();
+ 
+ #if !defined(DISABLE_UNIT_TEST)
+ #include <string>

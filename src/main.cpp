@@ -713,6 +713,13 @@ bool MainApp::OnCmdLineParsed(wxCmdLineParser& parser)
         
     log_info("FreeDV version %s starting", GetFreeDVVersion().c_str());
 
+    // Fork-only test build: the silence after the EOO is 0 ms unless
+    // FDV_EOO_SILENCE_MS says otherwise (see cmake/patches/eoo-silence-env.patch).
+    const char* eooSilenceMs = getenv("FDV_EOO_SILENCE_MS");
+    log_info("Test build: silence after the EOO %s ms%s",
+        eooSilenceMs != nullptr ? eooSilenceMs : "0",
+        eooSilenceMs != nullptr ? " (FDV_EOO_SILENCE_MS)" : " (default)");
+
     if (!wxApp::OnCmdLineParsed(parser))
     {
         return false;
