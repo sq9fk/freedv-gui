@@ -10,7 +10,7 @@ diff --git a/src/pipeline/RADETransmitStep.cpp b/src/pipeline/RADETransmitStep.c
 +// Fork-only test build: FDV_EOO_SILENCE_MS (0-1000) overrides the 0 ms default (upstream: 200 ms).
 +#include <cstdlib>
 +static const int NUM_SAMPLES_SILENCE = []() {
-+    const char* env = getenv("FDV_EOO_SILENCE_MS");
++    const char* env = getenv("FDV_EOO_SILENCE_MS"); // NOLINT(concurrency-mt-unsafe)
 +    int ms = env != nullptr ? atoi(env) : 0;
 +    ms = ms < 0 ? 0 : (ms > 1000 ? 1000 : ms);
 +    return ms * RADE_MODEM_SAMPLE_RATE / 1000;

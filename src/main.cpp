@@ -715,7 +715,7 @@ bool MainApp::OnCmdLineParsed(wxCmdLineParser& parser)
 
     // Fork-only test build: the silence after the EOO is 0 ms unless
     // FDV_EOO_SILENCE_MS says otherwise (see cmake/patches/eoo-silence-env.patch).
-    const char* eooSilenceMs = getenv("FDV_EOO_SILENCE_MS");
+    const char* eooSilenceMs = getenv("FDV_EOO_SILENCE_MS"); // NOLINT(concurrency-mt-unsafe)
     log_info("Test build: silence after the EOO %s ms%s",
         eooSilenceMs != nullptr ? eooSilenceMs : "0",
         eooSilenceMs != nullptr ? " (FDV_EOO_SILENCE_MS)" : " (default)");
