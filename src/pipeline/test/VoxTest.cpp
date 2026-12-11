@@ -645,14 +645,35 @@ bool tailCutOnlyWhenArmedAndOnce()
     return !harness.engine.takeTailCut(queued, SAMPLE_RATE).apply;
 }
 
-bool tailCutNotWhenTalkingAgain()
+bool tailCutAlsoWhenTalkingAgain()
 {
     EngineHarness harness;
-    talkUntilRelease(harness);
+    int64_t speechEnd = talkUntilRelease(harness);
     harness.engine.armTailCut();
-    for (int i = 0; i < 3; i++) harness.block(true);
-    return harness.engine.active() &&
-        !harness.engine.takeTailCut((int)harness.sentToTx.size(), SAMPLE_RATE).apply;
+
+    // VOX triggers again before the TX thread ends the over.
+    for (int i = 0; i < 12; i++) harness.block(true);
+    if (!harness.engine.active()) return false;
+    int queued = (int)harness.sentToTx.size();
+    auto cut = harness.engine.takeTailCut(queued, SAMPLE_RATE);
+    int64_t head = harness.position - queued;
+    int64_t expectedEncode = speechEnd + msToSamples(VoxEngine::DEFAULT_TAIL_GUARD_MS) - head;
+    if (!cut.apply || cut.encodeInputSamples != expectedEncode || cut.dropInputSamples != queued - expectedEncode)
+    {
+        return false;
+    }
+
+    // The next over's pre-roll starts before the new speech, so what the
+    // cut dropped of it goes out there.
+    int64_t newSpeechStart = harness.position - 12 * 480;
+    harness.sentToTx.count = 0;
+    harness.engine.setTxInputGate(false);
+    harness.block(true);
+    harness.engine.armPreTrigger(true);
+    harness.engine.txInputStarted();
+    harness.block(true);
+    int64_t firstSent = harness.position - (int64_t)harness.sentToTx.size();
+    return firstSent <= newSpeechStart;
 }
 
 bool tailCutOffWithNoGuard()
@@ -725,7 +746,7 @@ int main()
     executeTestCase("tailCutKeepsTheGuardAfterTheSpeech", tailCutKeepsTheGuardAfterTheSpeech);
     executeTestCase("tailCutDropsAllWhenThePastCutIsEncoded", tailCutDropsAllWhenThePastCutIsEncoded);
     executeTestCase("tailCutOnlyWhenArmedAndOnce", tailCutOnlyWhenArmedAndOnce);
-    executeTestCase("tailCutNotWhenTalkingAgain", tailCutNotWhenTalkingAgain);
+    executeTestCase("tailCutAlsoWhenTalkingAgain", tailCutAlsoWhenTalkingAgain);
     executeTestCase("tailCutOffWithNoGuard", tailCutOffWithNoGuard);
     executeTestCase("tailCutNotWhenTxInputWasLost", tailCutNotWhenTxInputWasLost);
     executeTestCase("tailCutNotAtAnotherSampleRate", tailCutNotAtAnotherSampleRate);
