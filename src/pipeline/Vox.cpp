@@ -486,12 +486,15 @@ VoxEngine::TailCut VoxEngine::takeTailCut(int queuedInputSamples, int inputSampl
         return cut;
     }
 
-    // Not if VOX has triggered again meanwhile: what's queued may be
-    // speech then. Nor if the queue doesn't line up with the ring.
+    // Also when VOX has triggered again meanwhile: this over ends anyway,
+    // and the new speech is in the next over's pre-roll, which starts from
+    // the ring at the new trigger. Cutting here keys that over sooner, so
+    // the pre-roll still reaches back to the start of the speech. Not if
+    // the queue doesn't line up with the ring.
     int64_t cutPos = tailCutRingPos_.load(std::memory_order_acquire);
     int64_t speechEnd = tailSpeechEndRingPos_.load(std::memory_order_relaxed);
     int64_t end = txInputEndRingPos_.load(std::memory_order_acquire);
-    if (!enabled_.load(std::memory_order_acquire) || active_.load(std::memory_order_acquire) ||
+    if (!enabled_.load(std::memory_order_acquire) ||
         tailGuardMs_.load(std::memory_order_relaxed) <= 0 ||
         inputSampleRate != ringSampleRate_.load(std::memory_order_acquire) ||
         txInputLost_.load(std::memory_order_acquire) ||
