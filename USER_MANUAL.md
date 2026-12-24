@@ -192,7 +192,9 @@ times out while connecting to a radio that works with other programs,
 change the Serial Handshake drop down box to "None".  "Default" leaves
 whatever Hamlib has for the radio in place.  Importing settings from WSJT-X
 (or WS, JTDX or JS8Call) in the Setup Wizard brings its handshake setting
-across too.
+across too.  With "None" or "XONXOFF", FreeDV also turns the serial port's
+RTS line off, as some radios transmit while it's on; check "Force RTS"
+if your interface needs it (for example, to power it).
 
 When **Test** is pressed, the "Serial Params" field is populated and
 displayed.  This will help track down any mismatches between Hamlib
@@ -350,6 +352,30 @@ FreeDV has standardized on upper sideband for RADE, regardless of the location i
 
 Note that if in Analog mode, FreeDV will use the appropriate sideband for the band.  To ensure that the same portion of spectrum is used by both digital and analog modes FreeDV will adjust the radio frequency by +3kHz on the legacy LSB bands. i.e. 40, 80 and 160 meters. (For example, 7177 kHz becomes 7180 kHz when the Analog button is pushed.)
 
+### Dial or Center Frequency
+
+By default FreeDV shows frequencies as your radio's USB dial reading. As RADEV2 is always on USB, its signal is centered
+1.5kHz above the dial, and some operators prefer to see that center frequency instead. To do this, select "Center" for
+"Show frequencies as" in Settings->Edit Settings->Rig Control. With "Center" selected:
+
+* The frequency box in the main window is labeled "Center Freq." and shows and accepts center frequencies (e.g. 14.2375
+  for a dial of 14.2360). Hovering over it shows the matching dial frequency and the radio's mode, e.g. "14.2360MHz USB
+  dial" (or "LSB" if the radio is on the wrong sideband). Hovering over a frequency in its drop-down list shows that
+  frequency's USB dial in the same way.
+* The Predefined Frequencies list in Settings->Edit Settings->Rig Control shows and accepts center frequencies.
+* The waterfall and spectrum plots are labeled relative to the center of the signal (0 at the center, 1.5kHz above the dial).
+* The frequency column in the Tools->FreeDV Reporter window is titled "Ctr MHz" (or "Ctr kHz") and shows each station's
+  center frequency. Column filters on it take center frequencies.
+
+Hovering over a station's frequency in the FreeDV Reporter window shows the sideband it reports (e.g. "USB"), and with
+"Center" selected its dial frequency too (e.g. "14.2360MHz USB dial"). On Linux this is shown even when the FreeDV
+Reporter window isn't the active one.
+
+Only the display changes. The frequency sent to the radio, reported to FreeDV Reporter and PSK Reporter, written to
+the log and saved in the configuration is still the dial frequency, so stations using either setting see each other on
+the same frequencies, and the FreeDV Reporter website continues to show dial frequencies. In Analog mode FreeDV always
+shows the dial frequency.
+
 ## Transceiver Filters
 
 For most FreeDV use, your radio's receive and transmit filters should be set to the widest possible (typically around 3 kHz). 
@@ -484,8 +510,9 @@ frequency is changed in the application, the radio will also change its frequenc
 the Tools->FreeDV Reporter window will also cause this frequency to change to match the other user.
 
 With Hamlib, OmniRig or TCI enabled (and "Manual Frequency Reporting" turned off), FreeDV also reports which sideband 
-(USB or LSB) the radio is on. Other stations' sidebands, where their versions of FreeDV report them, are shown after
-their frequencies in the Tools->FreeDV Reporter window (e.g. "14.2360 USB") and on the FreeDV Reporter website.
+(USB or LSB) the radio is on. Other stations' sidebands, where their versions of FreeDV report them, are shown when
+hovering over their frequencies in the Tools->FreeDV Reporter window (e.g. "USB") and on the FreeDV
+Reporter website.
 Double-clicking a station that reports its sideband, or accepting its QSY request, also puts the radio on that 
 sideband (in the radio's data mode, e.g. LSB-D, unless "Use USB instead of DIGU" is checked in Settings) for as long as
 FreeDV stays on that frequency, even if that isn't the sideband usually used on that band (e.g. LSB on 20 meters). A QSY
@@ -571,7 +598,7 @@ analog SSB and Skype as anchors for a rough guide to audio quality:
 Mode | Min SNR | Fading | Latency | Speech Bandwidth | Speech Quality
 --- | :---: | :---: | :---: | :---: | :---:
 SSB | 0 | 8/10 | low | 2600 | 5/10
-RADE | -5 | 8/10 | low | 8000 | 7/10
+RADEV2 | -5 | 8/10 | low | 8000 | 7/10
 Skype | - |- | medium | 8000 | 8/10
 
 The Min SNR is roughly the SNR where you cannot converse without
@@ -580,11 +607,11 @@ repeating yourself.  The numbers above are on channels without fading
 is a few dB higher. The Fading column shows how robust the mode is to
 HF Fading channels, higher is more robust.
 
-## FreeDV RADE
+## FreeDV RADEV2
 
 RADE is a new mode with state-of-the-art performance, it is a contraction of Radio AutoencoDEr so-named because the modulation encoding uses a Machine-Learning method where the modulation and demodulation are achieved by training on a large number of speech samples over a modelled radio channel with typical propagation disturbances in phase and amplitude as found in HF radio. The speech is synthesised using the FARGAN neural vocoder (Frame-wise Auto-Regressive GAN) where GAN is a Generative Adversarial Network).
 
-Unlike the previous FreeDV modes which all use QPSK modulation, the RADE modulation produces an analog phase-amplitude output without defined constellation points. It has been chosen as it offers a combination of high speech quality together with reduced RF bandwidth and good resistance to fading and multipath HF radio channels.
+Unlike the previous FreeDV modes which all use QPSK modulation, the RADEV2 modulation produces an analog phase-amplitude output without defined constellation points. It has been chosen as it offers a combination of high speech quality together with reduced RF bandwidth and good resistance to fading and multipath HF radio channels.
 
 # Tools Menu
 
@@ -747,7 +774,7 @@ an experimental feature is causing problems, please file a bug report!)
 # Tips
 
 1. The space bar can be used to toggle PTT.
-1. For modes other than RADE, you can left click on the main window to adjust tuning. The vertical red line on the frequency scale will show the current center frequency and FreeDV will automatically track any drift once it syncs.
+1. You can left click on the main window to adjust tuning. The vertical red line on the frequency scale will show the current center frequency and FreeDV will automatically track any drift once it syncs.
 
 # Common Problems
 
@@ -952,7 +979,7 @@ LDPC | Low Density Parity Check Codes - a family of powerful FEC codes
 
 # Release Notes
 
-## V3.0.0 TBD 2026
+## V3.0.0 December 2026
 
 1. Enhancements:
     * RADEV2: Standardize mode as USB. (PR #1397, #1454, #1654) - thanks @barjac!
@@ -970,7 +997,10 @@ LDPC | Low Density Parity Check Codes - a family of powerful FEC codes
     * RADE: fill in the missing high frequencies when transmitting with an 8 kHz mic (e.g. a Bluetooth headset). (PR #1614)
     * Settings: apply half duplex and the VOX tone immediately while running, allow changing the PTT key and TX/RX delay, and note which settings take effect the next time FreeDV starts. (PR #1631)
     * Settings: apply every setting while running, restarting the audio or reconnecting to the radio and reporting services as needed, once back on receive. (PR #1632, #1649, #1690) - thanks @barjac!
-    * FreeDV Reporter: report which sideband (USB or LSB) the radio is on, and show other stations' after their frequencies. (PR #1644)
+    * Settings: optionally show frequencies as the center of the signal (dial + 1.5kHz) instead of the radio's dial frequency. (PR #1675) - thanks @barjac!
+    * FreeDV Reporter: report which sideband (USB or LSB) the radio is on. (PR #1644, #1685) - thanks @barjac!
+    * Spectrum and Waterfall: show ">>>" or "<<<" beside the tuning line when a received RADE signal is too far off the frequency FreeDV is tuned to. (PR #1664)
+    * Reporting: take callsigns of up to 32 characters, including prefixes and suffixes, which RADEV2 carries. (Longer callsigns take longer to appear to other stations.) (PR #1664)
     * Move every Predefined Frequency below 10 MHz down by 3 kHz, except for 60 meters (one time only). (PR #1663)
     * Hamlib: Add serial flow control option. (PR #1699)
     * Add rig control (PTT, frequency and mode) via TCI, the network interface provided by SDR software such as ExpertSDR, Thetis and AetherSDR. (PR #1679)
@@ -978,36 +1008,16 @@ LDPC | Low Density Parity Check Codes - a family of powerful FEC codes
 2. Bugfixes:
     * Fix silence being mixed into the first half second of each transmission, and holes in the signal at its start. (PR #1562)
     * Hamlib/OmniRig: fix the radio sometimes being put back on FreeDV's frequency after being tuned elsewhere just after Start. (PR #1632)
+    * FreeDV Reporter: show the tip over a station's frequency on macOS, and keep the tip over a long message from closing as soon as the mouse moves on Linux. (PR #1685)
     * Settings: recognise a frequency that's already in the Predefined Frequencies list however it's typed (e.g. 10.136 for 10.1360), so that it isn't added a second time and can be removed. (PR #1646)
     * Settings and Setup Wizard: with reporting on, require a callsign and a valid grid square/locator before saving, and show a grid square that isn't one in red. The Setup Wizard says when a grid square imported from another program isn't one, instead of importing it. (PR #1655, #1659)
     * Settings: let a frequency too small to show, saved by an earlier version, be removed from the list. (PR #1660)
     * Settings and Setup Wizard: with reporting on, require a callsign FreeDV Reporter accepts, and show one it won't in red. The Setup Wizard says when a callsign imported from another program isn't one, instead of importing it. (PR #1670, #1672)
     * Various memory safety improvements. (PR #1687)
-3. Build system:
-    * Update wxWidgets to 3.4.0. (PR #1560, #1556, #1691)
-    * CI: only build with PGO, run the tests and report coverage on merges; other pushes get unsigned packages to try out. (PR #1563, #1585)
-    * Various packaging improvements. (PR #1695, #1696, #1697)
-4. Other:
-    * Remove legacy FreeDV modes (700D/700E/1600). (PR #1407, #1411, #1415)
-    * Add automated tests of the user interface: Setup Wizard, FreeDV Reporter, Settings, main, Log QSO, Start Recording and Filter windows, plots, audio device errors, serial port PTT and rig control. (PR #1544, #1546, #1548, #1550, #1551, #1553, #1554, #1556, #1588, #1595)
-    * Run the automated user interface tests, and report test coverage, as part of CI. (PR #1556)
-    * Run the automated user interface tests on macOS. (PR #1563)
-    * Run the automated user interface tests on Windows. (PR #1566, #1607)
-    * Remove unused plot, main window and FreeDV Reporter code. (PR #1556)
-    * Settings: play back audio input tests through the speaker/headphones instead of the radio. (PR #1548)
-    * Add tests of whole transmissions through the TX/RX threads without sound cards, and diagnostics for rade_loss test failures. (PR #1562)
-    * Add translations for Swedish, Brazilian Portuguese and Latvian. (PR #1615)
-    * Additional data race cleanup. (PR #1616)
-    * Settings: remove the txRxThreadPriority, txRxDumpTiming and APiVerbose debugging options, which had no effect. (PR #1632)
-    * Add tests of audio device and engine thread safety, re-recording a voice keyer message, and Settings' Test PTT. (PR #1625)
-    * Add new FreeDV application icon. (PR #1641)
-    * Add tests covering more of FreeDV Reporter, Settings, the Setup Wizard, the main window and the configuration code, and remove unused plot and main window code. (PR #1646)
-
-*Note: Legacy FreeDV modes (700D/700E/1600) have been removed due to low use. FreeDV 2.4.x is still available if one wishes to operate these modes.*
-
-## V2.4.2 TBD 2026
-
-1. Bugfixes:
+    * Hamlib: with Serial Handshake set to None or XONXOFF, turn RTS off so that radios which take it as PTT don't transmit. (PR #1705)
+    * FreeDV Reporter: "Force RX Only reporting" no longer stops FreeDV from transmitting (including with the PTT key); it only keeps transmissions off FreeDV Reporter. (PR #1704)
+    * FreeDV Reporter: fix a crash when the list is sorted by Msg and two or more stations have no message. (PR #1706)
+    * Fix race condition involving frequency unit changes. (PR #1707)
     * FreeDV Reporter: don't select the station under the mouse when the list gains focus without a click. (PR #1611)
     * Fix waterfall going black when the received audio level is very low. (PR #1618)
     * Windows: stop busy-waiting in the audio threads, which increased CPU usage in 2.4.1. (PR #1617)
@@ -1037,12 +1047,33 @@ LDPC | Low Density Parity Check Codes - a family of powerful FEC codes
     * Reporting: refuse a callsign that FreeDV Reporter won't accept, and when its server refuses the one FreeDV has, say so and show the other stations instead of an empty list. Received callsigns are only reported when the whole text is one. (PR #1670)
     * OmniRig: don't sometimes ignore the radio's first frequency report after connecting. (PR #1683) - thanks @sq9fk!
     * Play the end of the EOO instead of discarding it when it doesn't fill a whole sound card buffer. (PR #1686) - thanks @sq9fk!
-2. Documentation:
-    * User manual: Update reference to Experimental Features section. (PR #1613)
-    * User manual: Explain why the sound server can move FreeDV's audio on Linux, and the audio problems caused by several USB audio devices sharing a hub. (PR #1652)
 3. Build system:
+    * Update wxWidgets to 3.4.0. (PR #1560, #1556, #1691)
+    * CI: only build with PGO, run the tests and report coverage on merges; other pushes get unsigned packages to try out. (PR #1563, #1585)
+    * Various packaging improvements. (PR #1695, #1696, #1697)
     * Build the macOS DMG as ULFO. (PR #1639)
     * Match log message formats to their arguments, so that FreeDV builds when freedv-backend checks them. (PR #1682)
+4. Documentation:
+    * User manual: Update reference to Experimental Features section. (PR #1613)
+    * User manual: Explain why the sound server can move FreeDV's audio on Linux, and the audio problems caused by several USB audio devices sharing a hub. (PR #1652)
+5. Other:
+    * Remove legacy FreeDV modes (700D/700E/1600). (PR #1407, #1411, #1415)
+    * Add automated tests of the user interface: Setup Wizard, FreeDV Reporter, Settings, main, Log QSO, Start Recording and Filter windows, plots, audio device errors, serial port PTT and rig control. (PR #1544, #1546, #1548, #1550, #1551, #1553, #1554, #1556, #1588, #1595)
+    * Run the automated user interface tests, and report test coverage, as part of CI. (PR #1556)
+    * Run the automated user interface tests on macOS. (PR #1563)
+    * Run the automated user interface tests on Windows. (PR #1566, #1607)
+    * Remove unused plot, main window and FreeDV Reporter code. (PR #1556)
+    * Settings: play back audio input tests through the speaker/headphones instead of the radio. (PR #1548)
+    * Add tests of whole transmissions through the TX/RX threads without sound cards, and diagnostics for rade_loss test failures. (PR #1562)
+    * Add translations for Swedish, Brazilian Portuguese and Latvian. (PR #1615)
+    * Additional data race cleanup. (PR #1616)
+    * Settings: remove the txRxThreadPriority, txRxDumpTiming and APiVerbose debugging options, which had no effect. (PR #1632)
+    * Add tests of audio device and engine thread safety, re-recording a voice keyer message, and Settings' Test PTT. (PR #1625)
+    * Add new FreeDV application icon. (PR #1641)
+    * Add tests covering more of FreeDV Reporter, Settings, the Setup Wizard, the main window and the configuration code, and remove unused plot and main window code. (PR #1646)
+    * Remove RADEV1 in favour of RADEV2, including its sample file (now a RADEV2 one). (PR #1664)
+
+*Note: Legacy FreeDV modes (700D/700E/1600) have been removed due to low use, as has RADEV1 in favour of RADEV2. FreeDV 2.4.x is still available if one wishes to operate these modes.*
 
 ## V2.4.1 October 2026
 

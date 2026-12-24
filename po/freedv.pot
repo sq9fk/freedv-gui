@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: FreeDV 3.0.0\n"
 "Report-Msgid-Bugs-To: mooneer@gmail.com\n"
-"POT-Creation-Date: 2026-12-15 22:17+0100\n"
+"POT-Creation-Date: 2026-12-19 19:07-0800\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -412,40 +412,6 @@ msgid "Rig ID:"
 msgstr ""
 
 #: src/gui/dialogs/dlg_options.cpp
-msgid "TCI Settings"
-msgstr ""
-
-#: src/gui/dialogs/dlg_options.cpp src/gui/dialogs/dlg_setup_wizard.cpp
-msgid "Enable CAT control via TCI"
-msgstr ""
-
-#: src/gui/dialogs/dlg_options.cpp src/gui/dialogs/dlg_setup_wizard.cpp
-msgid ""
-"Control frequency, mode and PTT through the TCI server of SDR software such "
-"as ExpertSDR, Thetis or AetherSDR"
-msgstr ""
-
-#: src/gui/dialogs/dlg_options.cpp src/gui/dialogs/dlg_setup_wizard.cpp
-msgid "Host:"
-msgstr ""
-
-#: src/gui/dialogs/dlg_options.cpp
-msgid "Host name or IP address of the computer running the TCI server"
-msgstr ""
-
-#: src/gui/dialogs/dlg_options.cpp src/gui/dialogs/dlg_setup_wizard.cpp
-msgid "Port:"
-msgstr ""
-
-#: src/gui/dialogs/dlg_options.cpp src/gui/dialogs/dlg_setup_wizard.cpp
-msgid "Transceiver:"
-msgstr ""
-
-#: src/gui/dialogs/dlg_options.cpp
-msgid "Which of the TCI server's transceivers (receivers) to control"
-msgstr ""
-
-#: src/gui/dialogs/dlg_options.cpp
 msgid "Test PTT"
 msgstr ""
 
@@ -485,6 +451,10 @@ msgstr ""
 
 #: src/gui/dialogs/dlg_options.cpp
 msgid "IP Address:"
+msgstr ""
+
+#: src/gui/dialogs/dlg_options.cpp
+msgid "Port:"
 msgstr ""
 
 #: src/gui/dialogs/dlg_options.cpp
@@ -628,6 +598,26 @@ msgstr ""
 
 #: src/gui/dialogs/dlg_options.cpp
 msgid "Frequency entry in kHz"
+msgstr ""
+
+#: src/gui/dialogs/dlg_options.cpp
+msgid ""
+"Center shows and takes frequencies as the center of the signal, 1.5kHz above "
+"the USB dial, including in FreeDV Reporter's Frequency column. Analog mode "
+"always shows the dial. Only the display changes: the radio, FreeDV Reporter, "
+"PSK Reporter and logs still use the dial frequency."
+msgstr ""
+
+#: src/gui/dialogs/dlg_options.cpp
+msgid "Show frequencies as:"
+msgstr ""
+
+#: src/gui/dialogs/dlg_options.cpp
+msgid "Dial"
+msgstr ""
+
+#: src/gui/dialogs/dlg_options.cpp
+msgid "Center"
 msgstr ""
 
 #: src/gui/dialogs/dlg_options.cpp
@@ -872,6 +862,14 @@ msgstr ""
 msgid "Amplitude (pk): "
 msgstr ""
 
+#: src/gui/dialogs/dlg_options.cpp
+msgid "Enter center frequency (MHz):"
+msgstr ""
+
+#: src/gui/dialogs/dlg_options.cpp
+msgid "Enter center frequency (kHz):"
+msgstr ""
+
 #: src/gui/dialogs/dlg_options.cpp src/gui/dialogs/dlg_setup_wizard.cpp
 msgid ""
 "Reporting needs a callsign FreeDV Reporter accepts (an amateur radio "
@@ -915,13 +913,30 @@ msgstr ""
 
 #: src/gui/dialogs/dlg_options.cpp
 msgid ""
-"Testing of tone based PTT not supported; try PTT after pressing Start on "
-"main window"
+"FreeDV is running, so Test PTT uses its connection to the radio. Apply the "
+"changes on this page first; the radio is then reconnected with them, and "
+"Test PTT tests them."
+msgstr ""
+
+#: src/gui/dialogs/dlg_options.cpp
+msgid "FreeDV is transmitting. Test PTT once it's back to receiving."
+msgstr ""
+
+#: src/gui/dialogs/dlg_options.cpp
+msgid ""
+"FreeDV is running but isn't connected to the radio for PTT. Check the "
+"connection, or stop FreeDV and test again."
 msgstr ""
 
 #: src/gui/dialogs/dlg_options.cpp src/gui/dialogs/log_entry.cpp src/main.cpp
 #: src/ongui.cpp src/util.cpp
 msgid "Error"
+msgstr ""
+
+#: src/gui/dialogs/dlg_options.cpp
+msgid ""
+"Testing of tone based PTT not supported; try PTT after pressing Start on "
+"main window"
 msgstr ""
 
 #. TRANSLATORS: %s is the error message returned by Hamlib.
@@ -946,35 +961,6 @@ msgstr ""
 msgid ""
 "Couldn't connect to Radio with OmniRig (%s). Make sure the rig ID and "
 "OmniRig configuration is correct."
-msgstr ""
-
-#: src/gui/dialogs/dlg_options.cpp
-msgid "Please enter the host name and port of the TCI server."
-msgstr ""
-
-#. TRANSLATORS: %s is the error message from TCI rig control.
-#: src/gui/dialogs/dlg_options.cpp
-#, c-format
-msgid "Couldn't control the radio via TCI (%s)"
-msgstr ""
-
-#. TRANSLATORS: %s is the TCI server's host name and %d its port.
-#: src/gui/dialogs/dlg_options.cpp
-#, c-format
-msgid ""
-"The TCI server at %s port %d didn't answer. Make sure the radio's software "
-"is running and its TCI server is enabled."
-msgstr ""
-
-#: src/gui/dialogs/dlg_options.cpp
-msgid ""
-"The TCI server didn't key the radio. FreeDV's log shows what it answered."
-msgstr ""
-
-#: src/gui/dialogs/dlg_options.cpp
-msgid ""
-"The TCI server didn't confirm that the radio stopped transmitting. FreeDV "
-"has asked it again; make sure the radio isn't still transmitting."
 msgstr ""
 
 #: src/gui/dialogs/dlg_options.cpp
@@ -1031,7 +1017,7 @@ msgid "Finish"
 msgstr ""
 
 #: src/gui/dialogs/dlg_setup_wizard.cpp
-msgid "Step 2 of 4: Receive Audio"
+msgid "Step 1 of 4: Receive Audio"
 msgstr ""
 
 #: src/gui/dialogs/dlg_setup_wizard.cpp
@@ -1039,7 +1025,21 @@ msgid "Select the audio devices used for receiving transmissions."
 msgstr ""
 
 #: src/gui/dialogs/dlg_setup_wizard.cpp
-msgid "Step 3 of 4: Transmit Audio"
+msgid "Import From Another Program"
+msgstr ""
+
+#: src/gui/dialogs/dlg_setup_wizard.cpp
+msgid ""
+"Copy radio audio devices, rig control and callsign/grid square settings\n"
+"from another program installed on this computer."
+msgstr ""
+
+#: src/gui/dialogs/dlg_setup_wizard.cpp
+msgid "Import"
+msgstr ""
+
+#: src/gui/dialogs/dlg_setup_wizard.cpp
+msgid "Step 2 of 4: Transmit Audio"
 msgstr ""
 
 #: src/gui/dialogs/dlg_setup_wizard.cpp
@@ -1049,7 +1049,7 @@ msgid ""
 msgstr ""
 
 #: src/gui/dialogs/dlg_setup_wizard.cpp
-msgid "Step 1 of 4: Radio Control"
+msgid "Step 3 of 4: Radio Control"
 msgstr ""
 
 #: src/gui/dialogs/dlg_setup_wizard.cpp
@@ -1104,24 +1104,6 @@ msgstr ""
 
 #: src/gui/dialogs/dlg_setup_wizard.cpp
 msgid "Rig 2"
-msgstr ""
-
-#: src/gui/dialogs/dlg_setup_wizard.cpp
-msgid "TCI"
-msgstr ""
-
-#: src/gui/dialogs/dlg_setup_wizard.cpp
-msgid "Import From Another Program"
-msgstr ""
-
-#: src/gui/dialogs/dlg_setup_wizard.cpp
-msgid ""
-"Copy radio audio devices, rig control and callsign/grid square settings\n"
-"from another program installed on this computer."
-msgstr ""
-
-#: src/gui/dialogs/dlg_setup_wizard.cpp
-msgid "Import"
 msgstr ""
 
 #: src/gui/dialogs/dlg_setup_wizard.cpp
@@ -1217,6 +1199,15 @@ msgstr ""
 
 #: src/gui/dialogs/dlg_setup_wizard.cpp
 msgid "Setup Wizard"
+msgstr ""
+
+#: src/gui/dialogs/freedv_reporter.cpp
+msgid "Ctr MHz"
+msgstr ""
+
+#. TRANSLATORS: Abbreviation of "Center" (centre frequency).
+#: src/gui/dialogs/freedv_reporter.cpp
+msgid "Ctr kHz"
 msgstr ""
 
 #: src/gui/dialogs/freedv_reporter.cpp src/topFrame.cpp
@@ -1506,6 +1497,27 @@ msgstr ""
 msgid "QSY request sent to %s"
 msgstr ""
 
+#: src/gui/dialogs/freedv_reporter.cpp src/main.cpp src/ongui.cpp
+msgid "MHz"
+msgstr ""
+
+#: src/gui/dialogs/freedv_reporter.cpp src/main.cpp src/ongui.cpp
+msgid "kHz"
+msgstr ""
+
+#. TRANSLATORS: the first %s is a frequency with its units, e.g.
+#. 14.2345MHz; the second the radio's mode, e.g. USB or LSB.
+#: src/gui/dialogs/freedv_reporter.cpp src/ongui.cpp
+#, c-format
+msgid "%s %s dial"
+msgstr ""
+
+#. TRANSLATORS: %s is a frequency with its units, e.g. 14.2345MHz.
+#: src/gui/dialogs/freedv_reporter.cpp
+#, c-format
+msgid "%s dial"
+msgstr ""
+
 #: src/gui/dialogs/freedv_reporter.cpp
 msgid ">= (Greater or equal to)"
 msgstr ""
@@ -1746,22 +1758,6 @@ msgid ""
 msgstr ""
 
 #: src/main.cpp src/ongui.cpp
-msgid "Radio Freq. (kHz)"
-msgstr ""
-
-#: src/main.cpp src/ongui.cpp
-msgid "kHz"
-msgstr ""
-
-#: src/main.cpp src/ongui.cpp src/topFrame.cpp
-msgid "Radio Freq. (MHz)"
-msgstr ""
-
-#: src/main.cpp src/ongui.cpp
-msgid "MHz"
-msgstr ""
-
-#: src/main.cpp src/ongui.cpp
 msgid "Turn On"
 msgstr ""
 
@@ -1774,7 +1770,7 @@ msgstr ""
 msgid "Toggle Voice Keyer using file %s. Right-click for additional options."
 msgstr ""
 
-#. TRANSLATORS: %s is the name of the FreeDV mode (e.g. RADEV1, 700D).
+#. TRANSLATORS: %s is the name of the FreeDV mode (e.g. RADEV2, 700D).
 #: src/main.cpp src/topFrame.cpp
 #, c-format
 msgid "Mode: %s"
@@ -2105,13 +2101,6 @@ msgstr ""
 msgid "Couldn't connect to Radio with OmniRig: %s"
 msgstr ""
 
-#. TRANSLATORS: the first %s is the TCI server's host name, %d its
-#. port and the last %s the error message from TCI rig control.
-#: src/ongui.cpp
-#, c-format
-msgid "Radio control via TCI (%s port %d): %s"
-msgstr ""
-
 #: src/ongui.cpp
 msgid "Restore Defaults"
 msgstr ""
@@ -2213,6 +2202,22 @@ msgid "&Delete %s%s from list"
 msgstr ""
 
 #: src/ongui.cpp
+msgid "Center Freq. (MHz)"
+msgstr ""
+
+#: src/ongui.cpp
+msgid "Center Freq. (kHz)"
+msgstr ""
+
+#: src/ongui.cpp src/topFrame.cpp
+msgid "Radio Freq. (MHz)"
+msgstr ""
+
+#: src/ongui.cpp
+msgid "Radio Freq. (kHz)"
+msgstr ""
+
+#: src/ongui.cpp
 msgid "Export FreeDV Configuration"
 msgstr ""
 
@@ -2295,41 +2300,6 @@ msgstr ""
 #: src/playrec.cpp
 #, c-format
 msgid "Recording file %s from decoder"
-msgstr ""
-
-#: src/rig_control/tci/TciRigController.cpp
-msgid "Unknown mode passed into TCI."
-msgstr ""
-
-#: src/rig_control/tci/TciRigController.cpp
-msgid "The TCI server didn't key the radio."
-msgstr ""
-
-#: src/rig_control/tci/TciRigController.cpp
-msgid ""
-"The TCI server refused to key the radio. FreeDV's log shows what it answered."
-msgstr ""
-
-#: src/rig_control/tci/TciSession.cpp
-msgid ""
-"Could not connect to the TCI server. Make sure the radio's software is "
-"running and its TCI server is enabled."
-msgstr ""
-
-#: src/rig_control/tci/TciSession.cpp
-msgid ""
-"The TCI server closed the connection. Make sure the host and port are those "
-"of a TCI server."
-msgstr ""
-
-#: src/rig_control/tci/TciSession.cpp
-msgid "The connection to the TCI server was lost."
-msgstr ""
-
-#: src/rig_control/tci/TciSession.cpp
-msgid ""
-"The TCI server did not answer. Make sure the host and port are those of a "
-"TCI server."
 msgstr ""
 
 #. TRANSLATORS: Read aloud by screen readers in place of the "." in the version number.
