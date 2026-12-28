@@ -1779,7 +1779,7 @@ void MainFrame::OnVoxTimer(wxTimerEvent&)
     // No PTT changes while changing over (as for PTT input, #1151), or
     // while VOX shouldn't be keying anything.
     if (txChangeoverOccurring_ || applyingSettings_ ||
-        !m_RxRunning.load(std::memory_order_acquire) || isReceiveOnly() ||
+        !m_RxRunning.load(std::memory_order_acquire) || !canTransmit() ||
         vk_state != VK_IDLE || m_btnTogTune->GetValue())
     {
         // Say why a trigger isn't keying, once per trigger (a changeover
@@ -1790,7 +1790,7 @@ void MainFrame::OnVoxTimer(wxTimerEvent&)
             log_info("VOX: triggered but not keying:%s%s%s%s%s",
                 applyingSettings_ ? " settings being applied" : "",
                 !m_RxRunning.load(std::memory_order_acquire) ? " modem not running" : "",
-                isReceiveOnly() ? " receive-only" : "",
+                !canTransmit() ? " no sound card to transmit with" : "",
                 vk_state != VK_IDLE ? " voice keyer active" : "",
                 m_btnTogTune->GetValue() ? " tune on" : "");
         }
